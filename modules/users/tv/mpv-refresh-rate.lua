@@ -152,16 +152,43 @@ mp.observe_property("video-params", "native", function(_, p)
 	mp.osd_message(string.format("%.2f fps -> %.2f Hz%s", fps or 0, want.rate, hdr and " HDR" or ""), 2)
 end)
 
--- Answers "did mpv drop frames or is it the display" after the fact.
+-- Answers "did mpv drop frames or is it the display" after the fact. The
+-- counters are gone by end-file and reset on every seek, so they are tracked
+-- while playing and summed across resets.
+local counters = { "frame-drop-count", "vo-delayed-frame-count", "mistimed-frame-count" }
+local stats
+mp.register_event("file-loaded", function()
+	stats = { file = mp.get_property("filename") }
+end)
+for _, p in ipairs(counters) do
+	mp.observe_property(p, "number", function(_, v)
+		if not (stats and v) then
+			return
+		end
+		local s = stats[p] or { base = 0, last = 0 }
+		if v < s.last then
+			s.base = s.base + s.last
+		end
+		s.last = v
+		stats[p] = s
+	end)
+end
+local function total(p)
+	local s = stats[p]
+	return s and s.base + s.last or 0
+end
 mp.register_event("end-file", function()
+	if not stats then
+		return
+	end
 	msg.info(string.format(
-		"%s: dropped=%d delayed=%d mistimed=%d vf-fps=%.3f",
-		mp.get_property("filename") or "?",
-		mp.get_property_number("frame-drop-count") or 0,
-		mp.get_property_number("vo-delayed-frame-count") or 0,
-		mp.get_property_number("mistimed-frame-count") or 0,
-		mp.get_property_number("estimated-vf-fps") or 0
+		"%s: dropped=%d delayed=%d mistimed=%d",
+		stats.file or "?",
+		total(counters[1]),
+		total(counters[2]),
+		total(counters[3])
 	))
+	stats = nil
 end)
 
 mp.register_event("shutdown", restore)

@@ -323,25 +323,25 @@
               in {
                 # Neural 2x upscalers for 1080p -> 4K, off by default; see the
                 # ALT+<n> bindings. Each sets the whole list, so they are exclusive.
+                # Sized to the A310 (64-bit memory bus), measured at 4K on this box
+                # with intel_gpu_top: FSRCNNX 8 ~60% render busy, Anime4K M ~50%,
+                # 0 drops. FSRCNNX 16, ArtCNN C4F16/C4F32, nnedi3 and the Anime4K
+                # L/VL chains all peg it at 98%+ and drop frames.
                 fsrcnnx = {
-                  "profile-desc" = "FSRCNNX 16-0-4-1: live action default, sharp, some ringing";
-                  "glsl-shaders" = [ "${shaders}/FSRCNNX_x2_16-0-4-1.glsl" ];
-                };
-                artcnn = {
-                  "profile-desc" = "ArtCNN C4F32: anime-trained luma doubler, less ringing than FSRCNNX";
-                  "glsl-shaders" = [ "${shaders}/ArtCNN_C4F32.glsl" ];
+                  "profile-desc" = "FSRCNNX 8-0-4-1: live action";
+                  "glsl-shaders" = [ "${shaders}/FSRCNNX_x2_8-0-4-1.glsl" ];
                 };
                 anime4k = {
-                  "profile-desc" = "Anime4K mode A (HQ): line art only";
+                  "profile-desc" = "Anime4K mode A (M): line art only";
                   # One ':'-joined value: home-manager writes a list as repeated
                   # glsl-shaders= lines, and in mpv each of those replaces the last.
                   "glsl-shaders" = lib.concatStringsSep ":" (map (s: "${shaders}/${s}") [
                     "Anime4K_Clamp_Highlights.glsl"
-                    "Anime4K_Restore_CNN_VL.glsl"
-                    "Anime4K_Upscale_CNN_x2_VL.glsl"
+                    "Anime4K_Restore_CNN_M.glsl"
+                    "Anime4K_Upscale_CNN_x2_M.glsl"
                     "Anime4K_AutoDownscalePre_x2.glsl"
                     "Anime4K_AutoDownscalePre_x4.glsl"
-                    "Anime4K_Upscale_CNN_x2_M.glsl"
+                    "Anime4K_Upscale_CNN_x2_S.glsl"
                   ]);
                 };
                 hdr = {
@@ -390,8 +390,7 @@
                 "S" = "screenshot window";
                 "ctrl+l" = ''apply-profile "low-latency-stream"; show-text "Low Latency Stream Profile Applied"'';
                 "ALT+1" = ''apply-profile fsrcnnx; show-text "FSRCNNX"'';
-                "ALT+2" = ''apply-profile artcnn; show-text "ArtCNN"'';
-                "ALT+3" = ''apply-profile anime4k; show-text "Anime4K"'';
+                "ALT+2" = ''apply-profile anime4k; show-text "Anime4K"'';
                 "ALT+0" = ''change-list glsl-shaders clr all; show-text "Shaders off"'';
               };
             };
