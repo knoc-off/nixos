@@ -179,12 +179,17 @@ in
       };
       config.sonarr.sonarr = {
         # The "series" guide sizes are effectively uncapped; MB per minute:
-        # 150 is ~7.5 GB per 50 min 4K episode, 60 is ~8 Mbps at 1080p.
-        quality_definition = {
+        # 150 is ~7.5 GB per 50 min 4K episode, 60 is ~8 Mbps at 1080p. An
+        # override keeps the guide's preferred (995) unless set, and recyclarr
+        # rejects preferred > max. The guide's Bluray mins (50.4/94.6) would
+        # reject the small x265 encodes this is meant to prefer.
+        quality_definition = let
+          size = min: max: name: { inherit name min max; preferred = min; };
+        in {
           preferred_ratio = 0.0;
           qualities =
-            map (name: { inherit name; max = 150; }) [ "WEBDL-2160p" "WEBRip-2160p" "Bluray-2160p" ]
-            ++ map (name: { inherit name; max = 60; }) [ "WEBDL-1080p" "WEBRip-1080p" "Bluray-1080p" ];
+            map (size 25 150) [ "WEBDL-2160p" "WEBRip-2160p" "Bluray-2160p" ]
+            ++ map (size 15 60) [ "WEBDL-1080p" "WEBRip-1080p" "Bluray-1080p" ];
         };
         custom_formats = efficient "WEB-2160p (Alternative)" [
           "47435ece6b99a0b477caf360e79ba0bb" # x265 (HD)
