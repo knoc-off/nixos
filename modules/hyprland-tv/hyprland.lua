@@ -223,6 +223,10 @@ hl.bind(
 	{ locked = true, repeating = true }
 )
 
+-- Dialogue boost on/off (louder center channel for 5.1; tv-dialog is from the
+-- optiplex system config).
+hl.bind(mainMod .. " + a", hl.dsp.exec_cmd("tv-dialog"))
+
 -- Media keys (locked only)
 hl.bind("XF86AudioMute", hl.dsp.exec_cmd(env.wpctl .. " set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true })
 hl.bind("XF86AudioNext", hl.dsp.exec_cmd(env.playerctl .. " next"), { locked = true })

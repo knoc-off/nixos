@@ -355,6 +355,129 @@ in
         "linking.pause-playback" = false;
       };
     }
+    (
+      let
+        hdmiSink = "alsa_output.pci-0000_05_00.0.hdmi-stereo";
+        dialogSink = "effect_input.dialog";
+        # Same gains for both sides; In 1 = own front, In 2 = center, In 3 = own surround.
+        mix = name: {
+          type = "builtin";
+          label = "mixer";
+          inherit name;
+          control = {
+            "Gain 1" = 1.0;
+            "Gain 2" = 1.4;
+            "Gain 3" = 0.5;
+          };
+        };
+      in
+      {
+        # Opt-in "dialogue boost" output, toggled with SUPER+A (tv-dialog). The
+        # projector is stereo-only, and PipeWire's own 5.1 downmix has no center
+        # level, so voices drown under music and effects. This 5.1 sink downmixes
+        # with the center (dialogue) at +3 dB and surrounds at -6 dB, LFE dropped,
+        # where a standard downmix has the center at -3 dB. Stereo sources pass
+        # through at unity gain because In 1 is 1.0.
+        services.pipewire.extraConfig.pipewire."60-dialog-boost"."context.modules" = [
+          {
+            name = "libpipewire-module-filter-chain";
+            # A broken graph must not take the whole daemon (all audio) down.
+            flags = [ "nofail" ];
+            args = {
+              "node.description" = "Dialogue boost";
+              "media.name" = "Dialogue boost";
+              "filter.graph" = {
+                nodes = [
+                  {
+                    type = "builtin";
+                    label = "copy";
+                    name = "c";
+                  }
+                  (mix "l")
+                  (mix "r")
+                ];
+                links = [
+                  {
+                    output = "c:Out";
+                    input = "l:In 2";
+                  }
+                  {
+                    output = "c:Out";
+                    input = "r:In 2";
+                  }
+                ];
+                inputs = [
+                  "l:In 1"
+                  "r:In 1"
+                  "c:In"
+                  null
+                  "l:In 3"
+                  "r:In 3"
+                ];
+                outputs = [
+                  "l:Out"
+                  "r:Out"
+                ];
+              };
+              "capture.props" = {
+                "node.name" = dialogSink;
+                "media.class" = "Audio/Sink";
+                "audio.channels" = 6;
+                "audio.position" = [
+                  "FL"
+                  "FR"
+                  "FC"
+                  "LFE"
+                  "SL"
+                  "SR"
+                ];
+              };
+              "playback.props" = {
+                "node.name" = "effect_output.dialog";
+                "node.passive" = true;
+                "audio.channels" = 2;
+                "audio.position" = [
+                  "FL"
+                  "FR"
+                ];
+                "target.object" = hdmiSink;
+                "stream.dont-remix" = true;
+              };
+            };
+          }
+        ];
+
+        # Upmix is on by default (psd): a stereo stream sent to the 5.1 sink
+        # above would get a synthesized center, which the boost then raises,
+        # changing music. With it off, stereo lands on FL/FR only. Mono -> stereo
+        # is unaffected. The HDMI sink is stereo, so nothing else ever upmixes.
+        services.pipewire.extraConfig.client."60-no-upmix"."stream.properties"."channelmix.upmix" = false;
+        services.pipewire.extraConfig.pipewire-pulse."60-no-upmix"."stream.properties"."channelmix.upmix" =
+          false;
+
+        # Moves the default output; WirePlumber persists it and moves streams
+        # that follow the default. Each sink keeps its own volume.
+        environment.systemPackages = [
+          (pkgs.writeShellApplication {
+            name = "tv-dialog";
+            runtimeInputs = [
+              pkgs.pipewire
+              pkgs.libnotify
+              pkgs.gnugrep
+            ];
+            text = ''
+              if pw-metadata 0 default.configured.audio.sink | grep -q '"${dialogSink}"'; then
+                target=${hdmiSink} state=off
+              else
+                target=${dialogSink} state=on
+              fi
+              pw-metadata 0 default.configured.audio.sink "{\"name\":\"$target\"}" Spa:String:JSON >/dev/null
+              notify-send -t 2000 "Dialogue boost $state" || true
+            '';
+          })
+        ];
+      }
+    )
     self.nixosModules.users.tv
     self.nixosModules.nix
 
