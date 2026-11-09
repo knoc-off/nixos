@@ -116,6 +116,17 @@ local function restore()
 	local m = monitor()
 	if m and not same(current(m), orig) then
 		apply(m, orig)
+		-- The Hisense projector sometimes misses the switch back to 4K60
+		-- (594 MHz, scrambled) and shows "no signal" while i915 and its own
+		-- SCDC status both report a locked link; a DPMS off/on re-sync brings
+		-- it back. Detached: mpv is exiting and must not wait on the sleeps.
+		local dpms = hyprctl .. " dispatch 'hl.dsp.dpms({ action = \"%s\" })'"
+		mp.command_native({
+			name = "subprocess",
+			args = { "/bin/sh", "-c", "sleep 1; " .. dpms:format("disable") .. "; sleep 2; " .. dpms:format("enable") },
+			detach = true,
+			playback_only = false,
+		})
 	end
 	orig = nil
 end

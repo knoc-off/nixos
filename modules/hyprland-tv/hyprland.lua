@@ -162,13 +162,17 @@ hl.bind(mainMod .. " + f", hl.dsp.window.fullscreen({ mode = "fullscreen", actio
 hl.bind(mainMod .. " + SHIFT + L", hl.dsp.exec_cmd(env.noctalia .. " ipc call lockScreen lock"))
 
 -- Force displays back on. Recovery for a DPMS-off state where the screens are
--- black but the session is alive. Locked so it fires even while displays are
--- off / session idle. Deferred via a oneshot timer: binding DPMS directly can
--- cause undefined behavior, so dispatch it just after the handler returns.
+-- black but the session is alive, and for the projector losing sync while the
+-- output is on (off -> on re-syncs it). Locked so it fires even while displays
+-- are off / session idle. Deferred via oneshot timers: binding DPMS directly
+-- can cause undefined behavior, so dispatch it just after the handler returns.
 hl.bind(mainMod .. " + SHIFT + D", function()
 	hl.timer(function()
-		hl.dispatch(hl.dsp.dpms({ action = "enable" }))
+		hl.dispatch(hl.dsp.dpms({ action = "disable" }))
 	end, { timeout = 100, type = "oneshot" })
+	hl.timer(function()
+		hl.dispatch(hl.dsp.dpms({ action = "enable" }))
+	end, { timeout = 2100, type = "oneshot" })
 end, { locked = true })
 
 -- Navigation: left/right moves along the tape, up/down changes workspace. This
