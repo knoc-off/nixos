@@ -152,7 +152,46 @@ in
       };
     };
 
-    recyclarr.enable = true;
+    # 4K first (the projector is 4K, HDR is 10-bit at 24/25 Hz), 1080p fallback.
+    # TRaSH blocks 1080p x265 and AV1 outright (-10000); here they get a bonus big
+    # enough to beat the guide's release-group tiers (up to +1700 vs x264), because
+    # space efficiency is the goal. Size only breaks ties after quality and score,
+    # so preferred_ratio = 0 picks the smallest among equals and caps do the rest.
+    recyclarr = let
+      efficient = profile: ids: [{
+        trash_ids = ids;
+        assign_scores_to = [{ name = profile; score = 1000; }];
+      }];
+    in {
+      enable = true;
+      radarrQuality = "4K";
+      sonarrQuality = "4K";
+      # Moves items off the stock "Any" profile and deletes the unmanaged ones.
+      cleanupUnmanagedProfiles.enable = true;
+      config.radarr.radarr = {
+        # Movies keep the guide's sqp-streaming caps (~27 GB per 2 h at 2160p);
+        # remux, full disc and lossless audio stay blocked by the profile.
+        quality_definition.preferred_ratio = 0.0;
+        custom_formats = efficient "[SQP] SQP-1 (2160p)" [
+          "dc98083864ea246d05a42df0d05f81cc" # x265 (HD)
+          "cae4ca30163749b891686f95532519bd" # AV1
+        ];
+      };
+      config.sonarr.sonarr = {
+        # The "series" guide sizes are effectively uncapped; MB per minute:
+        # 150 is ~7.5 GB per 50 min 4K episode, 60 is ~8 Mbps at 1080p.
+        quality_definition = {
+          preferred_ratio = 0.0;
+          qualities =
+            map (name: { inherit name; max = 150; }) [ "WEBDL-2160p" "WEBRip-2160p" "Bluray-2160p" ]
+            ++ map (name: { inherit name; max = 60; }) [ "WEBDL-1080p" "WEBRip-1080p" "Bluray-1080p" ];
+        };
+        custom_formats = efficient "WEB-2160p (Alternative)" [
+          "47435ece6b99a0b477caf360e79ba0bb" # x265 (HD)
+          "15a05bc7c1a36e2b57fd628f8977e2fc" # AV1
+        ];
+      };
+    };
 
     # nixflix runs its own jellyfin unit (not nixpkgs' services.jellyfin):
     # it completes the setup wizard, creates the Shows/Movies libraries from
