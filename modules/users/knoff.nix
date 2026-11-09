@@ -57,6 +57,9 @@
             config,
             ...
           }:
+          let
+            freecadMcp = inputs.private.packages.${pkgs.stdenv.hostPlatform.system}.freecad-robust-mcp;
+          in
           {
             imports = [
               self.homeModules.cli-tools
@@ -224,6 +227,9 @@
                 dragon-drop
 
                 openscad
+                upkgs.freecad
+                # For the one-time `freecad-mcp --pair-bridge`.
+                freecadMcp
 
                 usbutils
                 watchexec
@@ -236,6 +242,22 @@
               ];
 
               stateVersion = "23.05";
+            };
+
+            # FreeCAD MCP for cj. The workbench is the half that runs inside
+            # FreeCAD; the directory name tracks FreeCAD's version (v1-1 = 1.1.x).
+            xdg.dataFile."FreeCAD/v1-1/Mod/RobustMCPBridge".source = freecadMcp.workbench;
+
+            # Always on: it sleeps until FreeCAD's bridge ("Start MCP Bridge")
+            # listens, and only then opens its own port.
+            systemd.user.services.freecad-mcp = {
+              Unit.Description = "FreeCAD MCP server (HTTP, for cj)";
+              Service = {
+                ExecStart = "${freecadMcp}/bin/freecad-mcp-serve";
+                Restart = "on-failure";
+                RestartSec = 5;
+              };
+              Install.WantedBy = [ "default.target" ];
             };
 
             fonts.fontconfig.enable = true;

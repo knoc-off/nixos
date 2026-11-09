@@ -242,9 +242,13 @@ rec {
   # Zigbee groups. `id` is the Zigbee group ID (1-65534, must be stable --
   # changing it orphans the group on every member device's radio).
   #
-  # One group per lit room, holding exactly the bulbs and plugs the lighting
-  # service drives there (see `lit` below), so a room-wide change can go out
-  # as a single command and the bulbs switch together.
+  # One group per lit room, holding the bulbs the lighting service drives
+  # there (see `lit` below), so a room-wide change can go out as a single
+  # command and the bulbs switch together.
+  #
+  # Plugs stay out: a plug ignores a group brightness command, but z2m then
+  # reports every member ON, so HA and the lighting service saw the plug on
+  # while it was off.
   #
   # Only `friendly_name` reaches configuration.yaml: z2m removed
   # `groups.<id>.devices` in settings version 2 and silently drops it, so
@@ -268,7 +272,7 @@ rec {
       value = {
         id = groupIds.${roomKey};
         room = roomKey;
-        members = builtins.attrValues lit.${roomKey};
+        members = builtins.filter (d: d.kind == kinds.light) (builtins.attrValues lit.${roomKey});
       };
     }) (builtins.attrNames groupIds)
   );

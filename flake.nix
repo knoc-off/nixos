@@ -347,9 +347,12 @@
     # Pinned by rev (not just locked) so nix-autobuild's `nix flake update`
     # can't move it -- it carries its own nixpkgs pin, and the agent breaks
     # on upstream bumps. To bump, push there and
-    # update the rev here. Local iteration:
-    #   --override-input private path:/home/knoff/workspaces/private
-    private.url = "git+ssh://git@github.com/knoc-off/private-inputs";
+    # update the rev here.
+    # TODO: local checkout while iterating on the FreeCAD MCP; other hosts
+    # can't resolve this. Run `nix flake update private` after each change
+    # there (path inputs are locked by hash), and restore before pushing:
+    #   private.url = "git+ssh://git@github.com/knoc-off/private-inputs";
+    private.url = "path:/home/knoff/workspaces/private";
   };
 
   nixConfig = {

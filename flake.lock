@@ -1199,17 +1199,14 @@
         "ponytail": "ponytail"
       },
       "locked": {
-        "lastModified": 1793909686,
-        "narHash": "sha256-yoyqLdMWaba6erF0bRuizojELcQ+dO98VYawla1ubPc=",
-        "ref": "refs/heads/main",
-        "rev": "7c3275ba890bb1405b1f5f6854df1dce60515881",
-        "revCount": 64,
-        "type": "git",
-        "url": "ssh://git@github.com/knoc-off/private-inputs"
+        "lastModified": 1794598960,
+        "narHash": "sha256-JUhL1v9HJRzA+VHrkWyiyOQjKI+0GvvQcvbVU0ILKzM=",
+        "path": "/home/knoff/workspaces/private",
+        "type": "path"
       },
       "original": {
-        "type": "git",
-        "url": "ssh://git@github.com/knoc-off/private-inputs"
+        "path": "/home/knoff/workspaces/private",
+        "type": "path"
       }
     },
     "root": {

@@ -112,6 +112,7 @@ in
 
   environment.systemPackages = with pkgs; [
     moreutils
+    self.packages.${stdenv.hostPlatform.system}.comfy-cli
   ];
 
   programs = {

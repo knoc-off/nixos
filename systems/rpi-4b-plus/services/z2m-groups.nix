@@ -192,6 +192,12 @@ in
     # the desired state -- the unit's own store path changes too, so a
     # membership edit alone is enough to trigger it.
     wantedBy = [ "zigbee2mqtt.service" ];
+    # A member that is gone for good (unplugged) can never confirm its
+    # removal: give up after a few tries instead of keying the radio forever.
+    unitConfig = {
+      StartLimitIntervalSec = 600;
+      StartLimitBurst = 5;
+    };
     serviceConfig = {
       Type = "oneshot";
       ExecStart = lib.getExe reconcile;

@@ -3,6 +3,11 @@
 # Headscale pre-auth key shared across all hosts (modules/shared-secrets.yaml);
 # the node registers declaratively on first start.
 #
+# Create the key with a long --expiration (headscale defaults to 1h). The key
+# is not only used for first enrollment: tailscaled-autoconnect re-sends it
+# whenever it finds the backend Stopped (e.g. a reboot after `tailscale down`),
+# and an expired key then logs an already-enrolled node out.
+#
 # acceptDns controls --accept-dns. Servers keep it false: they run their own
 # resolver and must keep resolving LAN names (e.g. the Zigbee coordinator) and
 # their own services locally. Clients (laptops, phones) set it true so MagicDNS

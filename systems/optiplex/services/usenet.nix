@@ -40,6 +40,8 @@ in
     "services/indexers/nzbfinder/api-key"
     "services/usenet/frugal/username"
     "services/usenet/frugal/password"
+    "services/usenet/bulknews/username"
+    "services/usenet/bulknews/password"
     "services/jellyfin/api-key"
     "services/jellyfin/password"
   ] (_: { });
@@ -148,6 +150,20 @@ in
                 optional = true;
               }
             )
+            {
+              # Prepaid block (6000 GB, never renews), so it comes last: only
+              # articles both Frugal servers lack are paid for. The plan
+              # allows 30 connections from at most 2 IPs.
+              name = "bulknews";
+              host = "news.bulknews.eu";
+              port = 563;
+              ssl = true;
+              username = secret "services/usenet/bulknews/username";
+              password = secret "services/usenet/bulknews/password";
+              connections = 20;
+              priority = 2;
+              optional = true;
+            }
           ];
       };
     };
