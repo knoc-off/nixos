@@ -188,10 +188,6 @@ in
             # checkbox in Settings).
             "browser.ctrlTab.sortByRecentlyUsed" = true;
 
-            # Never hand slack:// to the desktop app: Slack's redirect page
-            # then falls back to its "open in browser" link.
-            "network.protocol-handler.external.slack" = false;
-
             # Vertical tabs, which is what actually removes the horizontal tab
             # strip from the titlebar (inTitlebar=0 alone only unmerges it from
             # the window decorations). Firefox's own vertical strip is then
