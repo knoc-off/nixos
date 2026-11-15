@@ -122,6 +122,16 @@ function clip(s) {
   return s.slice(0, OUTPUT_CAP) + `\n... (output truncated at ${OUTPUT_CAP} chars)`;
 }
 
+// Put arrays of plain values back on one line: a table row per line instead
+// of a line per cell. Safe on JSON text because a JSON string never holds a
+// literal newline, so "[\n" can only be structure.
+export function compactJson(json) {
+  return json.replace(
+    /\[\n((?:[ \t]*(?:"(?:[^"\\]|\\.)*"|[^\s"[\]{},]+),?\n)+)[ \t]*\]/g,
+    (_, items) => "[" + items.trim().split(/,\n[ \t]*/).join(", ") + "]",
+  );
+}
+
 // The bridge replies {ok, value | error, stack?, note?}. Render it for a
 // reader instead of echoing the envelope: a string value prints raw (real
 // newlines, not "\n" escapes inside a JSON string), anything else as
@@ -137,7 +147,7 @@ export function renderReply(raw) {
   if (!r || typeof r !== "object" || !("ok" in r)) return raw.trim();
   if (!r.ok) return `Error: ${r.error}${r.stack ? `\n${r.stack}` : ""}`;
   const v = r.value;
-  const body = typeof v === "string" ? v : JSON.stringify(v, null, 2);
+  const body = typeof v === "string" ? v : compactJson(JSON.stringify(v, null, 2));
   return r.note ? `${body}\n(${r.note})` : body;
 }
 
@@ -309,6 +319,7 @@ const JEV_TIMEOUT_MS = 3000;
 const BLOCK_MIN_P = 0.8;
 const NOTE_MIN_P = 0.6;
 const RECENT_INTENTS = 20;
+const SHORT_SCRIPT = 200;
 // Bridge helpers are not snippets, but "read the page text" should land on
 // readable() rather than a fourth innerText one-liner.
 const BUILTINS = {
@@ -316,12 +327,15 @@ const BUILTINS = {
   "openTab()": "built-in helper: openTab(url, {selector?}) opens a tab and waits for it to load",
   "jev.observe()":
     "built-in helper: jev.observe() returns a page snapshot {url, title, text, actions}",
+  "snap()":
+    "built-in helper: snap(target?) lists what can be clicked or filled (buttons, links, fields, open menu items with checked/expanded state) as [ref] lines; click(ref)/fill(ref, text)/select(ref, option) act on one",
+  "tables()": "built-in helper: tables(target?) returns every visible table or grid as rows of cell text",
 };
 const VERDICTS = {
   reuse: "an existing snippet or helper in `library` already does what `intent` describes",
   extend:
     "an existing snippet does nearly this; it should gain a parameter or helper instead of a new script",
-  save: "not in the library, but likely to be needed again (e.g. `recent_intents` already did the same thing)",
+  save: "not in the library, and `recent_intents` already contains this same task at least once",
   throwaway: "a one-off probe specific to this moment, not worth saving",
 };
 
@@ -379,7 +393,8 @@ export function readVerdict(answers, { force = false, saving = false } = {}) {
     return {
       note: `[browser-exec] close to ${hit}: extend that snippet and save it under its name rather than a new one`,
     };
-  if (verdict === "save" && !saving)
+  // Fired on nearly every call at the note threshold and got ignored.
+  if (verdict === "save" && !saving && p >= BLOCK_MIN_P)
     return {
       note: "[browser-exec] looks repeatable: save it with name+description so the next session can re-run it",
     };
@@ -434,61 +449,71 @@ async function classify(input, opts) {
 }
 
 const DESCRIPTION =
-  "Check the snippet library (`list: true`) before writing a new " +
-  "`script`: re-running a saved snippet by `name` beats rewriting it. " +
-  "An unsaved `script` needs a one-line `intent`; it is checked " +
-  "against the library first, and is NOT run when a saved snippet " +
-  "already does it (the result names it; `force: true` overrides). " +
-  "Near matches and repeatable scripts get a one-line hint to extend " +
-  "or save instead. " +
-  "What: evaluate JavaScript against a running Firefox (firefox-neo), " +
-  "either chrome-privileged (`world: 'chrome'`, default -- full browser " +
-  "UI/XPCOM access) or in a tab's page (`world: 'page'` -- the page's " +
-  "own JS environment, no Xrays: spreading NodeLists, page globals and " +
-  "frameworks all work like the devtools console). Pin the tab with " +
-  "`tab` (URL prefix or tab id); without it, page code runs in whatever " +
-  "tab the user has focused. " +
-  "Chrome-world helpers: `tabs()` -> [{tab, window, url, title, " +
-  "selected, ...}] (each row is a valid target); `await openTab(url, " +
-  "{selector?, select?, wait?})` opens a tab, waits for load (or the " +
-  "selector), returns its target; `selectTab(target)`, " +
-  "`closeTab(target)`; `await waitFor(target, {selector?, timeout?})`; " +
-  "`await pageEval(code, target?, timeoutMs?)` runs page-world code in " +
-  "that tab (code is a string; `return` optional); `readable(target?)`; " +
-  "`sidebarEval(code)` targets the Sidebery sidebar, NOT a page; " +
-  "`sleep(ms)`; $/$$/cs()/R() on chrome DOM; reloadUserscripts(); jev; " +
-  "snippet(name). A target is a tab id ({tab: n}), a URL prefix string " +
-  "or RegExp, or a window id. " +
-  "When: extracting structure/text from a page, filling forms, driving " +
-  "the browser UI, or iterating on a userscript before saving it. " +
-  "Requires firefox-neo running with browser-exec's bridge.sys.mjs " +
-  "loaded (unix socket, no auth beyond filesystem permissions -- see " +
-  "pkgs/browser-exec). " +
-  "Shapes: `list` (true, or a substring) returns saved snippets without " +
-  "evaluating anything -- do this first; `script` alone evals once, " +
-  "nothing saved; `script`+`name`(+`description`) saves to the snippet " +
-  "library and evals it, git-committed; `name` alone re-evals a saved " +
-  "snippet; `reload: true` asks the bridge to re-scan the userscript " +
+  "Drive the user's running Firefox (firefox-neo). Three ways to call " +
+  "it, simplest first.\n" +
+  "1. ACTIONS, no script. Give `tab` (URL prefix or tab id) plus any of " +
+  "`open`, `lock`, `click`, `fill`+`text`, `select`+`option`, `key`, `scroll`, `snap`, " +
+  "`goal`, `tables`, `unlock`; they run in that order and the last " +
+  "result is returned. `snap` lists what can be operated, one line " +
+  'each: `[12] menuitemcheckbox "Team" checked` (role, label, value, ' +
+  "checked/expanded/offscreen); an open menu or popup shows up as its " +
+  "items. `snap: 'text'` filters the lines; `goal: '...'` keeps only " +
+  "the ~12 elements most relevant to that goal. click/fill/select take " +
+  "the [ref], send real mouse and keyboard input (scrolling the element " +
+  "into view), wait for the page to settle and return only the elements " +
+  "that are new or changed. Do not sleep or dispatch events by hand. " +
+  "click refuses labels like Save/Delete/Submit unless `confirm: true`; " +
+  "pass that only when the user asked for the change. `tables` returns " +
+  "every visible table/grid as rows of cell text, icons stripped. " +
+  "Typical: {open: url, lock: true, snap: true}, then {click: 12}, then " +
+  "{tables: true, unlock: true}.\n" +
+  "LOCK the tab you work in (click/fill/select lock it for you). A " +
+  "locked tab keeps running at full speed while the user is on another " +
+  "tab; an unlocked background tab is throttled, so its menus and " +
+  "scrolling lag by seconds. Later calls default to it (no `tab` " +
+  "needed), other sessions are refused on it, and the user sees an " +
+  "orange frame, plus a live thumbnail while they are on another tab. " +
+  "click/fill/select refuse to run without a `tab` or a lock; reads " +
+  "without either use the focused tab. Unlock when done (a lock lapses " +
+  "after 5 idle minutes).\n" +
+  "2. SCRIPT, for what actions cannot do. `world: 'page'` runs in the " +
+  "tab's own JS environment like the devtools console, with `sleep(ms)`, " +
+  "`text(el)`, `tables(root?)`, `settle()` and `scrollPage('down' | " +
+  "'up' | 'top' | 'bottom')` predefined. Never scroll with `behavior: " +
+  "'smooth'`: a background tab gets no animation frames, so it does " +
+  "not move. `world: " +
+  "'chrome'` (default) is browser-privileged and has every action as a " +
+  "function, the target always optional: snap(target?, {grep, goal, " +
+  "text}), click(ref, target?, {confirm}), fill(ref, text, target?), " +
+  "select(ref, option, target?), key(name, target?, {confirm}), scroll(where, target?), tables(target?), settle(target?), " +
+  "lock(target?), unlock(), use(target) (default for the rest of the " +
+  "script). Also tabs() -> [{tab, url, title, selected, ...}], await " +
+  "openTab(url, {selector?, select?}) -> target with the final url, " +
+  "selectTab, closeTab, await waitFor(target?, {selector?, timeout?}), " +
+  "await pageEval(code, target?, timeoutMs?), readable(target?) -> " +
+  "article text, sleep(ms). A target is {tab: id}, a URL prefix, a " +
+  "RegExp or a window id; tab ids survive navigation. Less common: " +
+  "sidebarEval(code) (the Sidebery sidebar, not a page), $/$$/cs/R on " +
+  "the browser's own UI, reloadUserscripts(), snippet(name), and `jev`, " +
+  "a fast model that answers typed questions about a JSON state and " +
+  "never writes text: jev.noul(state, question) -> 0..1, " +
+  "jev.choose(state, instr, options) -> {choice, probabilities, " +
+  "confidence}, jev.score(state, instr, levels), jev.ask(state, {id: " +
+  "{type, instructions, criteria}}) for several at once, and " +
+  "jev.run({goal, values, ops, maxSteps}) -> {status, history}, an " +
+  "agent loop. A script over 200 characters needs a one-line `intent` " +
+  "and is checked against the snippet library: it is not run when a " +
+  "saved snippet already does it (`force: true` overrides).\n" +
+  "3. SNIPPETS. `list: true | 'substr'` shows saved ones; `name` alone " +
+  "re-runs one; `script` + `name` + `description` saves it " +
+  "(git-committed) and runs it. `reload: true` re-scans the userscript " +
   "library (~/.local/share/browser-exec/userscripts/*.user.js) after " +
-  "you've written or edited one with the normal file tools. " +
-  "JEV (chrome world): `jev` is TypeSafe's Jev, a fast decision model " +
-  "that answers typed questions about a JSON state -- it never writes " +
-  "text or code, so you write the script and it makes the calls inside " +
-  "it. `await jev.noul(state, 'Is there a captcha?')` -> 0..1; " +
-  "`jev.choose(state, instr, ['a','b'] | {a:'desc'})` -> {choice, " +
-  "probabilities, confidence}; `jev.score(state, instr, [levels])` -> " +
-  "{score, confidence}; `jev.ask(state, {id: {type, instructions, " +
-  "criteria}})` batches many questions in one ~fast call (prefer this). " +
-  "`jev.observe()` -> page snapshot {url,title,text,actions}; " +
-  "`jev.run({goal, values:[strings it may type], ops:{NAME:{description, " +
-  "run: page => ...}}, maxSteps, minConfidence})` is a browser agent loop " +
-  "(CLICK/TYPE_TEXT/SELECT/SCROLL/WAIT/DONE/BLOCKED + your ops) on the " +
-  "active tab, returning {status, history}. `snippet(name)` runs a saved " +
-  "snippet, e.g. as an op's run. Userscripts get jev.ask/noul/choose/" +
-  "score with `// @grant jev` in their header.";
+  "you edit one with the file tools.\n" +
+  "Needs firefox-neo running with browser-exec's bridge loaded.";
 
 const str = (description) => ({ type: "string", description });
 const bool = (description) => ({ type: "boolean", description });
+const num = (description) => ({ type: "number", description });
 const INPUT = {
   type: "object",
   properties: {
@@ -508,11 +533,35 @@ const INPUT = {
     tab: {
       anyOf: [{ type: "string" }, { type: "number" }],
       description:
-        "world 'page' only: which tab -- a URL prefix (e.g. " +
-        "'https://www.kingston.com/en/support/rma') or a tab id from " +
-        "tabs(). Default: the focused tab, which the user may change " +
-        "under you.",
+        "Which tab this call works on: a URL prefix (e.g. " +
+        "'https://www.kingston.com/en/support/rma') or a tab id. Default: " +
+        "the tab you locked, else the focused tab, which the user may " +
+        "change under you.",
     },
+    open: str("Action: open this URL in a new tab, wait for it to load, and make it this call's tab."),
+    lock: bool("Action: lock the tab for this session (see LOCK)."),
+    click: num("Action: click the element with this [ref] from snap."),
+    confirm: bool("With `click`: allow a label that looks like Save/Delete/Submit; with `key`: allow Enter. Only when the user asked for that change."),
+    fill: num("Action: replace the content of the field with this [ref] by `text`."),
+    text: str("With `fill`: the text to enter."),
+    select: num("Action: in the dropdown with this [ref], choose `option`."),
+    option: str("With `select`: the option's label or value."),
+    key: str(
+      "Action: press this key on whatever has focus in the tab: Escape (closes a menu or dialog), Tab, " +
+        "ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, or Enter (needs `confirm`).",
+    ),
+    scroll: {
+      type: "string",
+      enum: ["down", "up", "top", "bottom"],
+      description: "Action: scroll the page's main scroll area by one screen, or to an end.",
+    },
+    snap: {
+      anyOf: [{ type: "boolean" }, { type: "string" }],
+      description: "Action: list the page's operable elements. `true` lists all; a string keeps lines containing it.",
+    },
+    goal: str("With or instead of `snap`: keep only the elements most relevant to this goal."),
+    tables: bool("Action: return every visible table/grid as rows of cell text."),
+    unlock: bool("Action: release this session's tab lock."),
     name: str(
       "Snippet name ([A-Za-z0-9_-]). With `script`: save (or update, " +
         "git-committed) then eval. Alone: re-eval the saved snippet.",
@@ -520,8 +569,8 @@ const INPUT = {
     description: str("One-line summary. Required the first time a `name` is saved."),
     message: str("Git commit message for this save."),
     intent: str(
-      "Required with an unsaved `script`: one line on what it is for (e.g. " +
-        "'read visible log rows on Datadog'). Checked against saved snippets.",
+      "Required with an unsaved `script` over 200 characters: one line on what it is " +
+        "for (e.g. 'read visible log rows on Datadog'). Checked against saved snippets.",
     ),
     force: bool("Run an unsaved `script` even though a saved snippet was judged to do the same."),
     timeout: {
@@ -540,7 +589,57 @@ const INPUT = {
   },
 };
 
-async function execute(args) {
+// Per-request context for the bridge (see runChrome in bridge.sys.mjs): the
+// call's tab and who is asking, as a leading comment. "/" is escaped so a
+// URL cannot close the comment.
+export function ctxComment(tab, holder) {
+  const ctx = {};
+  if (tab != null && tab !== "") ctx.tab = /^\d+$/.test(String(tab)) ? Number(tab) : String(tab);
+  if (holder) ctx.holder = holder;
+  return `/*bx:${JSON.stringify(ctx).replace(/\//g, "\\u002f")}*/\n`;
+}
+
+// Tool-call args can arrive with a boolean stringified ("true").
+const on = (v) => v === true || v === "true";
+
+// The action arguments as one chrome-world script, in a fixed order; null
+// when the call has none.
+export function actionScript(a) {
+  const J = JSON.stringify;
+  const lines = [];
+  if (a.open) lines.push(`out = opened = use(await openTab(${J(String(a.open))}));`);
+  if (on(a.lock)) lines.push("out = lock();");
+  if (a.click != null) lines.push(`out = await click(${Number(a.click)}, undefined, {confirm: ${on(a.confirm)}});`);
+  if (a.fill != null) lines.push(`out = await fill(${Number(a.fill)}, ${J(String(a.text ?? ""))});`);
+  if (a.select != null) lines.push(`out = await select(${Number(a.select)}, ${J(String(a.option ?? ""))});`);
+  if (a.key) lines.push(`out = await key(${J(String(a.key))}, undefined, {confirm: ${on(a.confirm)}});`);
+  if (a.scroll) lines.push(`out = await scroll(${J(String(a.scroll))});`);
+  const wantSnap = a.snap != null && a.snap !== false && a.snap !== "false";
+  if (wantSnap || a.goal) {
+    const grep = typeof a.snap === "string" && a.snap !== "true" ? a.snap : undefined;
+    lines.push(`out = await snap(undefined, ${J({ grep, goal: a.goal || undefined })});`);
+  }
+  if (on(a.tables)) lines.push("out = await tables();");
+  if (on(a.unlock)) lines.push("{ const u = unlock(); out = out ?? u; }");
+  // A later action's text result would otherwise hide the id of the tab just opened.
+  const ret = 'return opened && typeof out === "string" ? "tab " + opened.tab + "\\n" + out : out;';
+  return lines.length ? `let out, opened;\n${lines.join("\n")}\n${ret}` : null;
+}
+
+async function execute(args, holder) {
+  const ctx = ctxComment(args.tab, holder);
+  if (!args.script && !args.name) {
+    const actions = actionScript(args);
+    if (actions) {
+      try {
+        const ms = Math.min(Number(args.timeout) || 30, 120) * 1000;
+        return `$ browser_exec [action]\n${clip(renderReply(await evalOverBridge(ctx + actions, ms)))}`;
+      } catch (e) {
+        return `$ browser_exec [action]\nError: ${e.message}`;
+      }
+    }
+  }
+
   if (args.reload) {
     try {
       const out = await evalOverBridge("return await reloadUserscripts();", 15000);
@@ -566,7 +665,7 @@ async function execute(args) {
     return `Error: invalid name ${JSON.stringify(name)} (allowed: [A-Za-z0-9_-])`;
   }
   if (!script && !name) {
-    return "Error: provide `script` (eval), `name` (re-eval saved), `list`, or `reload`";
+    return "Error: provide an action (`snap`, `click`, `open`, ...), `script`, `name`, `list`, or `reload`";
   }
 
   let world = args.world === "page" ? "page" : "chrome";
@@ -574,8 +673,11 @@ async function execute(args) {
   let label;
   let savedMsg = "";
   const intent = String(args.intent || "").trim();
-  if (script && !name && !intent) {
-    return "Error: `intent` is required for an unsaved script (one line: what it is for)";
+  // A one-liner around a helper is not worth a library check (up to 3s, and
+  // it can block); only real scripts are.
+  const short = !!script && script.length <= SHORT_SCRIPT;
+  if (script && !name && !intent && !short) {
+    return `Error: \`intent\` is required for an unsaved script over ${SHORT_SCRIPT} characters (one line: what it is for)`;
   }
   const force = args.force === true || args.force === "true";
   const tabUrl = typeof args.tab === "string" ? args.tab : undefined;
@@ -605,7 +707,7 @@ async function execute(args) {
       label = `${name}.js`;
       savedMsg = `${check?.note ? check.note + "\n" : ""}saved to ${snippetPath} (${commitMsg}); re-run with name only\n`;
     } else {
-      const check = await classify({ intent, script, url: tabUrl }, { force });
+      const check = short ? null : await classify({ intent, script, url: tabUrl }, { force });
       if (check?.block) return check.block;
       if (check?.note) savedMsg = check.note + "\n";
       await mkdir(TEMP_DIR, { recursive: true });
@@ -631,7 +733,7 @@ async function execute(args) {
 
   const timeoutMs = Math.min(Number(args.timeout) || 15, 120) * 1000;
   try {
-    const out = await evalOverBridge(wrapForWorld(body, world, timeoutMs, args.tab), timeoutMs);
+    const out = await evalOverBridge(ctx + wrapForWorld(body, world, timeoutMs, args.tab), timeoutMs);
     return `${savedMsg}$ browser_exec [${world}] ${label}\n${clip(renderReply(out))}`;
   } catch (e) {
     return `${savedMsg}$ browser_exec [${world}] ${label}\nError: ${e.message}`;
@@ -653,7 +755,7 @@ export default {
         description: DESCRIPTION,
         input: INPUT,
         options: { codemode: false },
-        execute: async (args) => ({ content: await execute(args) }),
+        execute: async (args, context) => ({ content: await execute(args, context?.sessionID) }),
       }),
     );
   },
@@ -663,6 +765,7 @@ export default {
     const p = INPUT.properties;
     const s = (k) => z.string().optional().describe(p[k].description);
     const b = (k) => z.boolean().optional().describe(p[k].description);
+    const n = (k) => z.number().optional().describe(p[k].description);
     return {
       tool: {
         browser_exec: {
@@ -671,6 +774,20 @@ export default {
             script: s("script"),
             world: z.enum(["chrome", "page"]).optional().describe(p.world.description),
             tab: z.union([z.string(), z.number()]).optional().describe(p.tab.description),
+            open: s("open"),
+            lock: b("lock"),
+            click: n("click"),
+            confirm: b("confirm"),
+            fill: n("fill"),
+            text: s("text"),
+            select: n("select"),
+            option: s("option"),
+            key: s("key"),
+            scroll: z.enum(["down", "up", "top", "bottom"]).optional().describe(p.scroll.description),
+            snap: z.union([z.boolean(), z.string()]).optional().describe(p.snap.description),
+            goal: s("goal"),
+            tables: b("tables"),
+            unlock: b("unlock"),
             name: s("name"),
             description: s("description"),
             message: s("message"),
@@ -680,7 +797,7 @@ export default {
             list: z.union([z.boolean(), z.string()]).optional().describe(p.list.description),
             reload: b("reload"),
           },
-          execute,
+          execute: (args, context) => execute(args, context?.sessionID),
         },
       },
     };

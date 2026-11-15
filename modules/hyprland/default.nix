@@ -228,13 +228,13 @@
 
           # v5's custom-palette loader only recognises this exact camelCase
           # "m"-prefixed key set, nested under a `dark` (and optionally
-          # `light`) key -- see the base16Palette comment in modules/noctalia.nix
+          # `light`) key -- see the base16Palette comment in modules/noctalia/default.nix
           # for how this was verified against the parser source. Only `dark`
           # is emitted here since this whole feature is dark-theme-only
           # (theme.dark.workspaceColors has no light counterpart).
           #
           # `terminal` is required, not optional -- see the comment on
-          # mkPaletteMode in modules/noctalia.nix. Without it,
+          # mkPaletteMode in modules/noctalia/default.nix. Without it,
           # parseCommunityPaletteJson rejects the whole mode and every
           # workspace silently falls back to the builtin palette.
           mkWsPalette =
@@ -374,6 +374,46 @@
               done
             }
 
+            # ws-peek (modules/noctalia/ws-peek): show the active workspace's
+            # windows for a moment. The layout string is columns joined by "|",
+            # stacks by "/", "*" = focused, "~" = floating; tiled windows
+            # sharing an x are one scrolling column.
+            PEEK="niko/ws-peek:strip"
+            peek_pid=""
+            peek_mon=""
+            peek() {
+              local ws mon layout
+              read -r ws mon < <(${pkgs.hyprland}/bin/hyprctl -j activeworkspace | ${pkgs.jq}/bin/jq -r '"\(.id) \(.monitor)"') || return 0
+              # An open panel stays on the output it opened on; close it so
+              # the open below lands on the monitor that now has focus.
+              if [ "$mon" != "$peek_mon" ]; then
+                "$NOCTALIA" msg panel-close "$PEEK" >/dev/null 2>&1 || true
+                peek_mon=$mon
+              fi
+              layout=$(${pkgs.hyprland}/bin/hyprctl -j clients | ${pkgs.jq}/bin/jq -r --argjson ws "$ws" '
+                [ .[] | select(.workspace.id == $ws and .mapped and (.hidden | not)) ]
+                | (map(select(.floating | not)) | group_by(.at[0]) | map(sort_by(.at[1])))
+                  + (map(select(.floating)) | sort_by(.at[0]) | map([.]))
+                | map(map(
+                    (if .focusHistoryID == 0 then "*" else "" end)
+                    + (if .floating then "~" else "" end)
+                    + (.class | gsub("[\\s|/*~]"; "_"))
+                  ) | join("/"))
+                | join("|")') || return 0
+              # Restart the hide timer: the strip goes 2.5s after the last event.
+              if [ -n "$peek_pid" ]; then kill "$peek_pid" 2>/dev/null || true; fi
+              if [ -z "$layout" ]; then
+                "$NOCTALIA" msg panel-close "$PEEK" >/dev/null 2>&1 || true
+                return 0
+              fi
+              # panel-open is a no-op on an already-open panel, so also push the
+              # layout over plugin IPC (which in turn fails before the first open).
+              "$NOCTALIA" msg panel-open "$PEEK" "$layout" >/dev/null 2>&1 || true
+              "$NOCTALIA" msg plugin "$PEEK" all show "$layout" >/dev/null 2>&1 || true
+              ( sleep 2.5; "$NOCTALIA" msg panel-close "$PEEK" >/dev/null 2>&1 ) &
+              peek_pid=$!
+            }
+
             # Wait for noctalia to be ready
             for i in $(seq 1 30); do
               if "$NOCTALIA" msg status >/dev/null 2>&1; then
@@ -389,6 +429,7 @@
               case "$line" in
                 workspacev2\>\>*)
                   # workspacev2>>ID,NAME - active workspace changed, update the focused monitor
+                  peek
                   ws_id="''${line#workspacev2>>}"
                   ws_id="''${ws_id%%,*}"
                   focused_mon=$(${pkgs.hyprland}/bin/hyprctl monitors -j | ${pkgs.jq}/bin/jq -r '.[] | select(.focused) | .name')
@@ -399,6 +440,7 @@
                   ;;
                 focusedmon\>\>*)
                   # focusedmon>>MONNAME,WSID - focus moved to a different monitor
+                  peek
                   payload="''${line#focusedmon>>}"
                   mon="''${payload%%,*}"
                   ws_id="''${payload#*,}"
@@ -416,6 +458,11 @@
                   if [ -n "$mon" ] && [ "$ws_id" -gt 0 ] 2>/dev/null; then
                     update_monitor "$mon" "$ws_id"
                   fi
+                  ;;
+                openwindow\>\>*|closewindow\>\>*|movewindowv2\>\>*)
+                  # The set of windows changed. Reordering columns emits no
+                  # socket2 event, so that case is not covered.
+                  peek
                   ;;
                 monitoraddedv2\>\>*)
                   # New monitor connected - sync all

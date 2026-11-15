@@ -311,6 +311,7 @@ in
         # Styled by the #neo-sidebar-box rules in sidebery-collapse.css.
         "${profileDir}/chrome/JS/neo-sidebar.uc.js".source = "${chromeSrc}/JS/neo-sidebar.uc.js";
         "${profileDir}/chrome/JS/url-in-title.uc.js".source = "${chromeSrc}/JS/url-in-title.uc.js";
+        "${profileDir}/chrome/JS/neo-split.uc.js".source = "${chromeSrc}/JS/neo-split.uc.js";
         "${profileDir}/chrome/JS/slack-stay-in-browser.uc.js".source =
           "${chromeSrc}/JS/slack-stay-in-browser.uc.js";
 

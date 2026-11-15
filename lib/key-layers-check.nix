@@ -31,7 +31,7 @@ let
         services.kanata.keyboards.main.port = 12345;
         services.kanata.keyboards.main.extraDefCfg = "danger-enable-cmd yes";
         keyLayers.enable = true;
-        # `dbl` is always injected in real configs (see modules/noctalia.nix)
+        # `dbl` is always injected in real configs (see modules/noctalia/default.nix)
         # and is referenced unconditionally by every generated `cap-<layer>`
         # alias, so the fixture must supply it too.
         keyLayers.extraAliases = ''

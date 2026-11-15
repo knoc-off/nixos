@@ -39,9 +39,13 @@
 
 // setTimeout is a window property, not a system-global one. In a *.uc.js this
 // came free from the chrome window; here it has to be imported.
-const { setTimeout } = ChromeUtils.importESModule(
+const { setTimeout, setInterval, clearInterval } = ChromeUtils.importESModule(
   "resource://gre/modules/Timer.sys.mjs"
 );
+
+// Pure strings only (no Gecko, no I/O), so this import cannot fail at load
+// the way jev.sys.mjs could; that one stays lazy.
+import { PAGE_HELPERS } from "./jevkit.mjs";
 
 const SOCK_PATH = (() => {
   try {
@@ -79,6 +83,11 @@ const idOf = (obj) => {
   } catch (_) {}
   return -1;
 };
+
+// Tabs are addressed by browserId, not the browsing context id: Firefox
+// replaces the browsing context when a navigation switches process, so that
+// id went stale after a redirect ("no tab with id"). browserId stays.
+const tabId = (browser) => browser.browserId;
 
 const allWins = () => {
   try {
@@ -127,10 +136,10 @@ const tabsOf = (target) => {
     const windowId = idOf(w);
     for (const t of w.gBrowser.tabs) {
       out.push({
-        id: idOf(t.linkedBrowser),
+        id: tabId(t.linkedBrowser),
         // Same id under the key targets use, so a row from tabs() can be
         // passed straight to pageEval/selectTab/waitFor as a target.
-        tab: idOf(t.linkedBrowser),
+        tab: tabId(t.linkedBrowser),
         window: windowId,
         url: t.linkedBrowser.currentURI.spec,
         title: t.label,
@@ -228,13 +237,129 @@ const targetBrowser = (target) => {
     return hit.tab.linkedBrowser;
   }
   if (target && typeof target === "object" && target.tab != null) {
-    const hit = findTab((t) => idOf(t.linkedBrowser) === target.tab);
+    const hit = findTab((t) => tabId(t.linkedBrowser) === target.tab);
     if (!hit) throw new Error("no tab with id " + JSON.stringify(target.tab));
     return hit.tab.linkedBrowser;
   }
   const win = needWin(target);
   if (!win.gBrowser) throw new Error("window has no gBrowser");
   return win.gBrowser.selectedBrowser;
+};
+
+// ---- tab locks ----
+//
+// A session locks the tab it is working in. That does three things: the tab
+// becomes that session's default target (no racing the user's focus), any
+// other session that touches it is refused ("busy"), and the user can see it
+// -- an orange frame around the page, and while they are on another tab a
+// small live picture of it in the corner (click it to go there).
+// A lock lapses after LOCK_TTL_MS without a call from its holder, so a
+// session that died does not leave a tab framed forever.
+// It is etiquette between sessions and a signal to the user, not a security
+// boundary: chrome-world code can reach any tab by other means.
+const LOCK_TTL_MS = 5 * 60 * 1000;
+const PIP_WIDTH = 320;
+const locks = new Map(); // browserId -> { holder, until, browser, canvas, timer }
+// Not browser.ownerGlobal: that reads undefined from this module's global.
+const winOf = (browser) => browser.ownerDocument.defaultView;
+
+// Firefox treats an unselected tab as hidden: requestAnimationFrame and
+// timers drop to about one tick a second, so a click arrives but the menu it
+// opens, or a smooth scroll, shows up seconds later or not at all. A locked
+// tab is kept running as if it were visible.
+// That does not always work: with the window on another workspace, and
+// sometimes with it on screen, a forced-active tab gets no animation frames
+// at all, which is worse than one a second. So every action measures it (see
+// A in mkSandbox) and falls back to the throttled page, waiting in frames.
+const wake = (browser, on) => {
+  browser.renderLayers = on;
+  browser.docShellIsActive = on;
+};
+
+const release = (id) => {
+  const l = locks.get(id);
+  if (!l) return;
+  locks.delete(id);
+  clearInterval(l.timer);
+  try {
+    l.canvas.remove();
+    l.frame.remove();
+    const g = winOf(l.browser).gBrowser;
+    if (g.selectedBrowser !== l.browser) wake(l.browser, false);
+  } catch (_) {} // tab or window already gone
+};
+
+const expired = (l) => l.until < Date.now() || !l.browser.isConnected;
+const lockOf = (browser) => {
+  const l = locks.get(tabId(browser));
+  if (l && expired(l)) release(l.id);
+  return locks.get(tabId(browser));
+};
+
+// Refuse a tab another session holds; keep our own lock alive.
+const checkLock = (browser, holder) => {
+  const l = lockOf(browser);
+  if (!l) return;
+  if (l.holder !== holder) {
+    throw new Error("tab " + tabId(browser) + " is busy: another session has it locked. Use a different tab or try later");
+  }
+  l.until = Date.now() + LOCK_TTL_MS;
+};
+
+const paintPip = async (l) => {
+  // By l.id: a closed tab's browser no longer reports its id, so looking the
+  // lock up through the browser would leak it, thumbnail and all.
+  if (expired(l)) return release(l.id);
+  const win = winOf(l.browser);
+  const selected = win.gBrowser.selectedBrowser === l.browser;
+  l.canvas.hidden = selected; // the user is looking at the real thing
+  // Every tick, not once: switching tabs puts unselected tabs back to sleep.
+  // Also when selected: a window on another workspace sleeps as a whole.
+  wake(l.browser, !l.noWake);
+  if (selected) return;
+  // null rect = the page's own viewport. A rect in the browser element's
+  // pixels is wrong on a zoomed tab: at 140% the page is only 1/1.4 as wide
+  // in its own pixels, so it filled a corner and left the rest transparent.
+  const viewportWidth = (l.browser.clientWidth || 1280) / (l.browser.fullZoom || 1);
+  const bmp = await l.browser.browsingContext.currentWindowGlobal.drawSnapshot(
+    null,
+    PIP_WIDTH / viewportWidth,
+    "white"
+  );
+  l.canvas.width = bmp.width;
+  l.canvas.height = bmp.height;
+  const c = l.canvas.getContext("2d");
+  c.drawImage(bmp, 0, 0);
+  c.fillStyle = "orange";
+  c.fillRect(0, 0, bmp.width, 16);
+  c.fillStyle = "black";
+  c.font = "11px sans-serif";
+  c.fillText("agent working here \u2014 click to view", 6, 12);
+};
+
+const claim = (browser, holder) => {
+  checkLock(browser, holder);
+  if (lockOf(browser)) return;
+  const win = winOf(browser);
+  const canvas = win.document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+  canvas.hidden = true;
+  canvas.title = "An agent is working in this tab";
+  canvas.style.cssText =
+    "position:fixed;right:16px;bottom:16px;z-index:2147483647;cursor:pointer;" +
+    "border:2px solid orange;border-radius:6px;box-shadow:0 4px 16px #0008";
+  canvas.addEventListener("click", () => {
+    win.gBrowser.selectedTab = win.gBrowser.getTabForBrowser(browser);
+  });
+  win.document.documentElement.appendChild(canvas);
+  // A layer in the tab's own stack, above the page. An outline on the
+  // container is painted under the page and only showed as a 1px sliver.
+  const frame = win.document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+  frame.style.cssText = "pointer-events:none;border:3px solid orange;z-index:1";
+  browser.parentElement.appendChild(frame);
+  const l = { id: tabId(browser), holder, until: Date.now() + LOCK_TTL_MS, browser, canvas, frame };
+  l.timer = setInterval(() => paintPip(l).catch(() => {}), 1000);
+  locks.set(l.id, l);
+  paintPip(l).catch(() => {});
 };
 
 // How long a content probe may run before evalInBrowser gives up. Callers
@@ -300,6 +425,8 @@ export const frameScriptFor = (code, id, mode = "page") => {
     "(async function(){var r;try{var Cu=Components.utils;" +
     "var sb=Cu.Sandbox(content,{sandboxPrototype:content,wantXrays:false," +
     "sandboxName:'browser-exec:pageEval'});var fn;" +
+    // sleep/text/tables/settle, so page scripts stop redefining them.
+    "Cu.evalInSandbox(" + JSON.stringify(PAGE_HELPERS) + ",sb);" +
     "try{fn=Cu.evalInSandbox(" + JSON.stringify(expr) + ",sb)}" +
     "catch(e1){try{fn=Cu.evalInSandbox(" + JSON.stringify(body) + ",sb)}" +
     "catch(e2){throw new Error('syntax error in page code: '+e2.message)}}" +
@@ -438,10 +565,59 @@ const readable = (target) => frameEval(READABLE_SNIPPET, target);
 // sandbox taking the window as sandboxPrototype inherits that CSP too. A
 // bare system-principal sandbox has no CSP, so helpers are injected by hand
 // instead of arriving via the prototype chain.
-const mkSandbox = () => {
+//
+// `ctx` is per request: { tab?, holder? } from the plugin (the call's `tab`
+// argument and the opencode session id).
+const mkSandbox = (ctx = {}) => {
   const s = Cu.Sandbox(Services.scriptSecurityManager.getSystemPrincipal(), {
     wantGlobalProperties: ["TextEncoder", "TextDecoder"],
   });
+  const holder = ctx.holder || "anon";
+  const held = () => {
+    for (const [id, l] of locks) if (l.holder === holder && lockOf(l.browser)) return { tab: id };
+  };
+  // Which tab a page helper means: the one named, else this call's `tab`,
+  // else the tab this session locked, else the focused one. Only reads may
+  // fall through to the focused tab; `act` names a helper that must not
+  // guess. Returns {tab: id}, so a URL-prefix target is resolved only once.
+  const T = (t, act) => {
+    const target = t ?? ctx.tab ?? held();
+    if (target == null && act) {
+      throw new Error(act + " needs a tab: pass `tab`, or lock one first");
+    }
+    const browser = targetBrowser(target);
+    checkLock(browser, holder);
+    // Reading a size flushes the window's layout. A window on another
+    // workspace stops doing that by itself, which leaves a tab that was never
+    // shown with a 0x0 viewport: nothing can be hit-tested ("target covered").
+    browser.clientWidth;
+    // Acting on a tab locks it: that is what keeps it awake (see wake) and
+    // keeps other sessions off it.
+    if (act) claim(browser, holder);
+    return { tab: tabId(browser) };
+  };
+  s.use = (t) => (ctx.tab = t);
+  s.lock = (t) => {
+    const target = T(t, "lock");
+    const browser = targetBrowser(target);
+    claim(browser, holder);
+    return {
+      ...target,
+      url: browser.currentURI.spec,
+      locked: "until unlock(), or 5 min without a call from this session",
+    };
+  };
+  s.unlock = (t) => {
+    const only = t == null ? null : T(t).tab;
+    let n = 0;
+    for (const [id, l] of [...locks]) {
+      if (l.holder === holder && (only == null || only === id)) {
+        release(id);
+        n++;
+      }
+    }
+    return n ? "unlocked" : "nothing was locked";
+  };
   const win = getWin();
   s.win = win;
   s.doc = win && win.document;
@@ -464,10 +640,10 @@ const mkSandbox = () => {
         "or sidebarEval(code) for the extension sidebar"
     );
   };
-  s.pageEval = pageEval;
-  s.waitFor = waitFor;
+  s.pageEval = (code, t, ms) => pageEval(code, T(t), ms);
+  s.waitFor = (t, opts) => waitFor(T(t), opts);
   s.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  s.readable = readable;
+  s.readable = (t) => readable(T(t));
   s.sidebarBrowser = (id) => findExtensionBrowser(getWin(), id || extensionId());
 
   // Window addressing, exposed to snippets. `windows()` lists ids; every
@@ -486,9 +662,11 @@ const mkSandbox = () => {
       triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
     });
     if (opts.select !== false) w.gBrowser.selectedTab = tab;
-    const target = { tab: idOf(tab.linkedBrowser), window: idOf(w), url };
+    const target = { tab: tabId(tab.linkedBrowser), window: idOf(w), url };
     if (opts.wait !== false) {
       await waitFor(target, { selector: opts.selector, timeout: opts.timeout || 15000 });
+      // Where it ended up, which after a redirect is not what was asked for.
+      target.url = tab.linkedBrowser.currentURI.spec;
     }
     return target;
   };
@@ -497,17 +675,17 @@ const mkSandbox = () => {
     const hit =
       typeof target === "string" || target instanceof RegExp
         ? findTab((t) => urlMatches(t.linkedBrowser.currentURI.spec, target))
-        : findTab((t) => idOf(t.linkedBrowser) === (target && target.tab != null ? target.tab : target));
+        : findTab((t) => tabId(t.linkedBrowser) === (target && target.tab != null ? target.tab : target));
     if (!hit) throw new Error("selectTab: no tab matching " + String(target && target.tab != null ? target.tab : target));
     hit.win.gBrowser.selectedTab = hit.tab;
     hit.win.focus();
-    return { tab: idOf(hit.tab.linkedBrowser), window: idOf(hit.win), url: hit.tab.linkedBrowser.currentURI.spec };
+    return { tab: tabId(hit.tab.linkedBrowser), window: idOf(hit.win), url: hit.tab.linkedBrowser.currentURI.spec };
   };
   s.closeTab = (target) => {
     const hit =
       typeof target === "string" || target instanceof RegExp
         ? findTab((t) => urlMatches(t.linkedBrowser.currentURI.spec, target))
-        : findTab((t) => idOf(t.linkedBrowser) === (target && target.tab != null ? target.tab : target));
+        : findTab((t) => tabId(t.linkedBrowser) === (target && target.tab != null ? target.tab : target));
     if (!hit) return false;
     hit.win.gBrowser.removeTab(hit.tab);
     return true;
@@ -541,10 +719,49 @@ const mkSandbox = () => {
   };
   // Jev decision engine (see jev.sys.mjs). Lazy getter so a broken jev
   // module can't take the whole bridge down with it.
-  Object.defineProperty(s, "jev", {
-    get: () =>
-      ChromeUtils.importESModule("chrome://userscripts/content/jev.sys.mjs").makeJev(frameEval),
-  });
+  const jev = () =>
+    // Relative to this module, so a bridge loaded from elsewhere (a dev copy)
+    // gets the jev that belongs to it.
+    ChromeUtils.importESModule(new URL("./jev.sys.mjs", import.meta.url).href).makeJev(
+      (code, t, ms) => frameEval(code, T(t), ms),
+      s.pageEval
+    );
+  Object.defineProperty(s, "jev", { get: jev });
+  // Wake the tab and check that it really runs: visible, and an animation
+  // frame within 300ms. If not, leave it throttled and mark the target slow.
+  const A = async (t, act) => {
+    const target = T(t, act);
+    const browser = targetBrowser(target);
+    wake(browser, true);
+    const runs =
+      "innerWidth > 0 && document.visibilityState === 'visible' && " +
+      "await Promise.race([new Promise(r => requestAnimationFrame(() => r(true))), sleep(300).then(() => false)])";
+    let ok = false;
+    for (let i = 0; i < 3 && !ok; i++) {
+      if (i) await s.sleep(150); // waking reaches the tab's process a moment later
+      ok = await pageEval(runs, target, 3000).catch(() => false);
+    }
+    const l = lockOf(browser);
+    if (l) l.noWake = !ok;
+    if (!ok) wake(browser, false);
+    target.slow = !ok;
+    return target;
+  };
+  s.snap = (t, opts) => jev().snap(T(t), opts);
+  s.click = async (ref, t, opts) => jev().click(ref, await A(t, "click"), opts);
+  s.fill = async (ref, text, t) => jev().fill(ref, text, await A(t, "fill"));
+  s.select = async (ref, option, t) => jev().select(ref, option, await A(t, "select"));
+  s.key = async (name, t, opts) => jev().key(name, await A(t, "key"), opts);
+  // Waits afterwards, so content that loads on scroll is there for the next read.
+  s.scroll = async (where = "down", t) => {
+    const target = T(t);
+    const at = await pageEval("scrollPage(" + JSON.stringify(where) + ")", target);
+    await pageEval("settle()", target, 6000).catch(() => {});
+    return at;
+  };
+  s.tables = (t) => s.pageEval("tables()", t);
+  s.settle = (t, quiet = 400, timeout = 5000) =>
+    s.pageEval("settle(" + Number(quiet) + "," + Number(timeout) + ")", t, Number(timeout) + 1000);
   // Run a saved browser_exec snippet by name, in the world its header says.
   // Lets a script hand a reviewed snippet to jev.run({ops}) as an operation.
   s.snippet = async (name, target) => {
@@ -552,8 +769,8 @@ const mkSandbox = () => {
     const src = await IOUtils.readUTF8(
       Services.env.get("HOME") + "/.local/share/browser-exec/snippets/" + name + ".js"
     );
-    if (/^\/\/\s*world\s*=\s*"page"\s*$/m.test(src)) return pageEval(src, target);
-    return runChrome(src);
+    if (/^\/\/\s*world\s*=\s*"page"\s*$/m.test(src)) return s.pageEval(src, target);
+    return runChrome(src, ctx);
   };
   return s;
 };
@@ -578,8 +795,16 @@ const b64decode = (text) => {
 // `tabs().length` returns its value; statement-body form as the fallback.
 // Same rule as page-world code (see frameScriptFor), so the two worlds can't
 // disagree about whether `return` is needed.
-const runChrome = (src) => {
-  const sb = mkSandbox();
+//
+// The plugin prefixes a request with `/*bx:{"tab":..,"holder":..}*/`: the
+// per-request context, as a comment so the body stays plain JS either way.
+const runChrome = (src, ctx) => {
+  if (!ctx) {
+    const m = /^\/\*bx:(.*?)\*\/\n/.exec(src);
+    ctx = m ? JSON.parse(m[1]) : {};
+    if (typeof ctx.tab === "number") ctx.tab = { tab: ctx.tab };
+  }
+  const sb = mkSandbox(ctx);
   let fn;
   try {
     fn = Cu.evalInSandbox("(async function(){return (\n" + src.replace(/[\s;]+$/, "") + "\n)})", sb);
@@ -619,7 +844,7 @@ function handleConnection(transport) {
       // respond/onInputStreamReady); keep only frames from the caller's code.
       const own = String((e && e.stack) || "")
         .split("\n")
-        .filter((l) => l && !/bridge\.sys\.mjs/.test(l));
+        .filter((l) => l && !/(bridge|jev)\.sys\.mjs|jevkit\.mjs/.test(l));
       if (own.length) payload.stack = own.join("\n");
     }
 

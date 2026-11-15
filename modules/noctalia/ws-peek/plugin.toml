@@ -1,0 +1,19 @@
+id = "niko/ws-peek"
+name = "Workspace peek"
+version = "1.0.0"
+plugin_api = 11
+description = "Transient strip of the active workspace's windows, laid out like the scrolling columns"
+
+# persistent + keyboard_focus "none": an overlay with no focus grab and no
+# click shield. Opened and closed by workspace-wallpaper-daemon
+# (modules/hyprland/default.nix), which also computes the layout.
+[[panel]]
+id = "strip"
+entry = "panel.luau"
+width = 480
+height = 140
+placement = "floating"
+position = "bottom_center"
+persistent = true
+dismiss_on_outside_click = false
+keyboard_focus = "none"

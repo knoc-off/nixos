@@ -5,8 +5,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseUserscript, globToRegExp, matchesAny } from "./match.mjs";
-import { makeHeader, parseHeader, stripHeader, withHeader, wrapForWorld, renderReply, buildClassifyRequest, readVerdict } from "./opencode-plugin.js";
-import { validateChoice, actionSpace, decisionRequest, readDecision, rateWindow, toCriteria, actJs } from "./jevkit.mjs";
+import { makeHeader, parseHeader, stripHeader, withHeader, wrapForWorld, renderReply, compactJson, ctxComment, actionScript, buildClassifyRequest, readVerdict } from "./opencode-plugin.js";
+import { validateChoice, actionSpace, decisionRequest, readDecision, rateWindow, toCriteria, actJs, renderSnap, snapLines, snapshotJs, PAGE_HELPERS } from "./jevkit.mjs";
 
 test("default export is the V1 {id, server} shape (legacy shape calls every named export)", async () => {
   const mod = await import("./opencode-plugin.js");
@@ -49,6 +49,7 @@ test("readVerdict notes extend/save, stays silent otherwise", () => {
   assert.match(readVerdict(ans("extend", 0.8, "page-blocks")).note, /extend that snippet/);
   assert.equal(readVerdict(ans("extend", 0.8, "readable()")), null);
   assert.match(readVerdict(ans("save", 0.8, "none")).note, /save it/);
+  assert.equal(readVerdict(ans("save", 0.7, "none")), null);
   assert.equal(readVerdict(ans("throwaway", 0.95, "none")), null);
   assert.equal(readVerdict(ans("reuse", 0.5, "notion-read")), null);
   assert.equal(readVerdict(ans("reuse", 0.9, "none")), null);
@@ -142,6 +143,80 @@ test("readDecision maps operation+target back to the observed action", () => {
   assert.equal(w.action.kind, "wait");
 });
 
+test("renderSnap prints one line per element, keyed by node id", () => {
+  const out = renderSnap({
+    url: "https://e/",
+    title: "t",
+    text: "hello",
+    scroll: { y: 0, height: 900 },
+    actions: [
+      ...page.actions,
+      { id: "e5", node: 7, kind: "click", role: "menuitemcheckbox", label: "Team", value: "", checked: "true" },
+    ],
+  });
+  assert.deepEqual(out.split("\n").slice(2), [
+    '[1] textbox "Search"',
+    '[2] button "Go"',
+    '[3] combobox "Size" = "M" {L}',
+    '[7] menuitemcheckbox "Team" checked',
+  ]);
+  const grepped = renderSnap({ ...page, scroll: { y: 0, height: 1 } }, { grep: "BUTTON", text: true });
+  assert.deepEqual(grepped.split("\n").slice(2), ['[2] button "Go"', "", "hello"]);
+});
+
+test("PAGE_HELPERS parses and declares the helpers", () => {
+  const names = new Function(PAGE_HELPERS + "; return [sleep, text, tables, settle, scrollPage].map((f) => typeof f)")();
+  assert.deepEqual(names, Array(5).fill("function"));
+});
+
+test("compactJson puts arrays of plain values on one line and stays valid JSON", () => {
+  const v = { rows: [["a, [b]", "c\n"], [1, null]], o: [{ k: "[" }], e: [] };
+  const out = compactJson(JSON.stringify(v, null, 2));
+  assert.deepEqual(JSON.parse(out), v);
+  assert.ok(out.includes('["a, [b]", "c\\n"]') && out.includes("[1, null]"));
+});
+
+test("ctxComment survives a URL that would close the comment, and parses back", () => {
+  const c = ctxComment("https://a/*/b", "ses_1");
+  assert.equal(c.indexOf("*/"), c.length - 3); // only the terminator
+  // The bridge's own parse (runChrome).
+  assert.deepEqual(JSON.parse(/^\/\*bx:(.*?)\*\/\n/.exec(c + "1")[1]), { tab: "https://a/*/b", holder: "ses_1" });
+  assert.match(ctxComment("42"), /"tab":42/);
+  assert.equal(ctxComment(undefined, undefined), "/*bx:{}*/\n");
+});
+
+test("actionScript orders actions, quotes input as data, and is null without any", () => {
+  assert.equal(actionScript({ tab: "x", world: "page" }), null);
+  assert.equal(actionScript({ snap: false }), null);
+  const s = actionScript({ unlock: true, tables: "true", snap: "menu", goal: "g", click: "12", open: "https://a/'\"", lock: true });
+  const order = ["openTab(", "lock()", "click(12, undefined, {confirm: false})", 'snap(undefined, {"grep":"menu","goal":"g"})', "tables()", "unlock()"];
+  let at = -1;
+  for (const o of order) {
+    const i = s.indexOf(o);
+    assert.ok(i > at, o);
+    at = i;
+  }
+  assert.ok(s.includes(JSON.stringify("https://a/'\"")));
+  new Function(`return (async () => {${s}})`); // parses
+  assert.match(actionScript({ fill: 3, text: 'a"); alert(1); ("' }), /fill\(3, "a\\"\); alert\(1\); \(\\""\)/);
+  assert.match(actionScript({ click: 5, confirm: true }), /confirm: true/);
+  assert.match(actionScript({ key: 'Escape"' }), /key\("Escape\\"", undefined, \{confirm: false\}\)/);
+});
+
+test("renderSnap keeps only the given ids, in that order, and flags offscreen", () => {
+  const p = {
+    url: "u",
+    title: "t",
+    scroll: { y: 0, height: 1 },
+    actions: [
+      { node: 1, kind: "click", role: "button", label: "A", value: "" },
+      { node: 2, kind: "click", role: "button", label: "B", value: "", offscreen: true },
+    ],
+  };
+  assert.deepEqual(renderSnap(p, { only: ["2", 1, 99] }).split("\n").slice(2), ['[2] button "B" offscreen', '[1] button "A"']);
+  assert.equal(snapLines(p).get(1), '[1] button "A"');
+});
+
 test("rateWindow caps calls per sliding minute", () => {
   let t = 0;
   const hit = rateWindow(2, () => t);
@@ -156,6 +231,7 @@ test("actJs embeds model-free data only as JSON literals", () => {
   const js = actJs({ kind: "fill", node: 1 }, "g", "a'); alert(1); ('");
   assert.ok(js.includes(JSON.stringify("a'); alert(1); ('")));
   new Function(`return (async () => {${js}})`); // parses
+  for (const all of [false, true]) new Function(`return (async () => {${snapshotJs(all)}})`);
 });
 
 test("parseUserscript extracts name/description/match/run-at", () => {

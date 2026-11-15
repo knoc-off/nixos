@@ -420,7 +420,7 @@ hl.bind(mainMod .. " + W", hl.dsp.window.close())
 hl.bind(mainMod .. " + SHIFT + L", hl.dsp.exec_cmd(env.noctalia .. " msg session lock"))
 
 -- Screenshot (noctalia's region capture) / region recording toggle
--- (record-region from modules/noctalia.nix; press again to stop).
+-- (record-region from modules/noctalia/default.nix; press again to stop).
 hl.bind("Print", hl.dsp.exec_cmd(env.noctalia .. " msg screenshot-region"))
 hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd(env.noctalia .. " msg screenshot-region"))
 hl.bind("SHIFT + Print", hl.dsp.exec_cmd("record-region"))

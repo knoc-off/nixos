@@ -228,6 +228,19 @@ in
         </svg>
       '';
 
+      # ws-peek: local Luau plugin, a transient bottom-centre strip of the active
+      # workspace's windows. Local plugins are scanned from
+      # $XDG_DATA_HOME/noctalia/plugins (plugin_source_paths.cpp), not
+      # ~/.config. It is driven from outside -- plugins have no window or
+      # workspace API -- by workspace-wallpaper-daemon in modules/hyprland.
+      xdg.dataFile."noctalia/plugins/ws-peek".source = ./ws-peek;
+
+      # Upstream's unit restarts on every config.toml change (X-Restart-Triggers)
+      # and has the default KillMode=control-group, so a restart killed every
+      # app the shell had spawned: launcher apps, `exec` actions, all of it
+      # lives in noctalia.service's cgroup. Kill only the shell itself.
+      systemd.user.services.noctalia.Service.KillMode = "process";
+
       programs.noctalia = {
         enable = lib.mkDefault true;
 
@@ -254,9 +267,20 @@ in
         # wholesale, so it's that list plus `screenshot` and `record`.
         # Screenshot is noctalia's builtin (left = region, right = menu);
         # record is a custom_button driving record-region above.
+        #
+        # `start` is likewise upstream's list (startWidgets) plus `taskbar`,
+        # limited to the active workspace: it orders windows by x then y, so
+        # in this vertical bar it reads top-to-bottom as columns left-to-right.
         settings = {
+          plugins.enabled = [ "niko/ws-peek" ];
           bar.default = {
             position = "left";
+            start = [
+              "launcher"
+              "wallpaper"
+              "workspaces"
+              "taskbar"
+            ];
             end = [
               "media"
               "tray"
@@ -273,6 +297,10 @@ in
               "session"
             ];
           };
+          widget.taskbar = {
+            type = "taskbar";
+            only_active_workspace = true;
+          };
           widget.record = {
             type = "custom_button";
             glyph = "player-record";
@@ -280,6 +308,9 @@ in
             actions.left = "exec ${lib.getExe recordRegion}";
           };
           shell.screenshot.freeze_screen = true;
+          # Launcher/taskbar/dock apps get their own app-<name>@<uuid>.service
+          # (systemd-run) instead of living in noctalia.service's cgroup.
+          shell.launch_apps_as_systemd_services = true;
           theme = {
             source = "custom";
             custom_palette = "base16";
