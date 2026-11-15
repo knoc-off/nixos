@@ -298,7 +298,9 @@
     };
 
     minecraft-modpack = {
-      url = "github:knoc-off/minecraft-modpack";
+      # url = "github:knoc-off/minecraft-modpack";
+      # Temporary: local checkout (the jail's ~/scratch on the host).
+      url = "path:/home/niko/.local/share/opencode-jails/8feae18/scratch/minecraft-modpack";
       inputs.nixpkgs.follows = "nixpkgs-unstable";
       inputs.nix-minecraft.follows = "nix-minecraft";
     };

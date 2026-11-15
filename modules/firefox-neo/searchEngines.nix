@@ -16,6 +16,7 @@
     "Nix Packages"
     "Nix Options"
     "Home-Manager"
+    "Linear"
   ];
   engines = {
     "Kagi" = {
@@ -101,6 +102,16 @@
       updateInterval = 24 * 60 * 60 * 1000; # every day
       icon = "${pkgs.kora-icon-theme}/share/icons/kora/actions/16/twitter-home.svg";
       definedAliases = [ "!h" ];
+    };
+
+    "Linear" = {
+      # Not a search: `!l INT-3893` jumps straight to that issue.
+      urls = [ { template = "https://linear.app/nelly-solutions/issue/{searchTerms}"; } ];
+      icon = pkgs.fetchurl {
+        url = "https://linear.app/favicon.ico";
+        hash = "sha256-DgXIufWkobfvMIPVffAYQYXnSJePk8pb2UUJKA8OkY4=";
+      };
+      definedAliases = [ "!l" ];
     };
 
     "bing".metaData.hidden = true;

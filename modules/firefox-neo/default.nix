@@ -188,6 +188,10 @@ in
             # checkbox in Settings).
             "browser.ctrlTab.sortByRecentlyUsed" = true;
 
+            # Never hand slack:// to the desktop app: Slack's redirect page
+            # then falls back to its "open in browser" link.
+            "network.protocol-handler.external.slack" = false;
+
             # Vertical tabs, which is what actually removes the horizontal tab
             # strip from the titlebar (inTitlebar=0 alone only unmerges it from
             # the window decorations). Firefox's own vertical strip is then
@@ -311,6 +315,8 @@ in
         # Styled by the #neo-sidebar-box rules in sidebery-collapse.css.
         "${profileDir}/chrome/JS/neo-sidebar.uc.js".source = "${chromeSrc}/JS/neo-sidebar.uc.js";
         "${profileDir}/chrome/JS/url-in-title.uc.js".source = "${chromeSrc}/JS/url-in-title.uc.js";
+        "${profileDir}/chrome/JS/slack-stay-in-browser.uc.js".source =
+          "${chromeSrc}/JS/slack-stay-in-browser.uc.js";
 
         # Agent sheet, hiding the "Sidebery [x]" header Firefox draws above
         # extension sidebars. Must live in chrome/CSS (the "userstyles"

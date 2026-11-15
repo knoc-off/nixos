@@ -222,6 +222,7 @@
 
               (self.packages.${pkgs.stdenv.hostPlatform.system}.cj.override {
                 datadog = true;
+                linearMcp = true;
               })
               self.packages.${pkgs.stdenv.hostPlatform.system}.neovim
 
