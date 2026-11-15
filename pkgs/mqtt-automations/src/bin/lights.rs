@@ -15,7 +15,8 @@
 //!   - `lights/<room>/occupied` (retained, from here), for rooms with
 //!     presence sensors.
 //!   - `lights/<room>/release` (to here): reset the room as if just started:
-//!     holds and memory dropped, start state, sensors replayed.
+//!     holds and memory dropped, start state, sensors replayed (a room
+//!     that was lit counts as occupied).
 //!     `lights/release`: every room, and the house back to its first mode.
 //!   - `lights/<room>/<bulb>/state` (retained, from here):
 //!     `{ "mode": "auto"|"held"|"unknown", "on", "brightness", "color_temp" }`.
@@ -821,6 +822,54 @@ mod tests {
         assert_eq!(rig.state(0), "auto");
         assert_eq!(rig.house.rooms[0].room.bulbs[0].bulb.mode, Mode::Auto);
         assert_eq!(sets(&outs)[0].1["brightness"], 200, "{outs:?}");
+    }
+
+    #[test]
+    fn a_reset_keeps_a_lit_room_lit_when_the_sensor_lost_its_person() {
+        let mut rig = hallway();
+        rig.presence("motion", true);
+        rig.wait(Duration::from_secs(5));
+        rig.send(
+            "zigbee2mqtt/hallway_a",
+            json!({ "state": "ON", "brightness": 20 }),
+        );
+        // Sitting still: the sensor reads absent, the room is not off yet.
+        rig.presence("motion", false);
+        rig.wait(Duration::from_secs(30));
+        let outs = rig.send("lights/hallway/release", json!("release"));
+        assert_eq!(rig.state(0), "auto");
+        assert_eq!(sets(&outs)[0].1["brightness"], 200, "{outs:?}");
+        // The absence still counts from when the sensor lost them.
+        rig.wait(Duration::from_secs(30));
+        assert_eq!(rig.state(0), "off");
+        // Off and empty: a reset leaves it dark.
+        rig.send("lights/hallway/release", json!("release"));
+        assert_eq!(rig.state(0), "off");
+    }
+
+    #[test]
+    fn a_light_switched_on_in_a_dark_room_keeps_its_level_on_arrival() {
+        let mut rig = hallway();
+        rig.send(
+            "zigbee2mqtt/hallway_a",
+            json!({ "state": "ON", "brightness": 40 }),
+        );
+        let outs = rig.presence("motion", true);
+        assert_eq!(rig.state(0), "auto");
+        let held = |rig: &Rig| rig.house.rooms[0].room.bulbs[0].bulb.held();
+        assert_eq!(held(&rig).map(|t| t.brightness), Some(40));
+        // The other bulb follows the room.
+        assert!(
+            sets(&outs).contains(&(
+                "zigbee2mqtt/hallway_b/set",
+                &json!({ "state": "ON", "brightness": 200, "transition": 0.4 })
+            )),
+            "{outs:?}"
+        );
+        // A reset hands it back, also via the dark state it passes through.
+        rig.send("lights/hallway/release", json!("release"));
+        assert_eq!(rig.state(0), "auto");
+        assert_eq!(held(&rig), None);
     }
 
     #[test]

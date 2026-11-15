@@ -247,13 +247,17 @@ impl Room {
                 for b in 0..self.bulbs.len() {
                     step.before.push((b, Input::Release { transition: ENTER }));
                 }
+                // A room still lit counts as occupied whatever the sensor
+                // reads this second (mmWave loses someone sitting still):
+                // its own `absent_for` rows decide when it is empty.
+                let occupied = self.present || self.state != self.spec.start;
                 // As if just started: the start state, then what the sensors
                 // already know (an empty room stays dark).
                 self.enter(self.spec.start, true, now, &mut step, "reset");
                 // After entering, which remembered the mode left with its
                 // holds: the replayed `present` would resume them.
                 self.memory = None;
-                if self.present {
+                if occupied {
                     events.push("present".to_owned());
                 }
                 events.extend(self.open_doors.iter().map(|d| format!("{d}.open")));
@@ -339,14 +343,36 @@ impl Room {
     fn go(&mut self, go: GoOwned, now: Instant, clock: f64, step: &mut Step, why: &str) {
         match go {
             GoOwned::State(i) => self.enter(i, false, now, step, why),
-            GoOwned::Resume => match self
-                .memory
-                .take()
-                .filter(|m| now - m.at < self.spec.forget_after)
-            {
-                Some(m) => {
-                    self.enter(m.state, false, now, step, why);
-                    step.after.extend(m.holds.into_iter().map(|(b, target)| {
+            GoOwned::Resume => {
+                // A light someone switched on while the room was dark keeps
+                // its level when the room wakes, unless this step releases
+                // it (a reset). Off stays the room's call: a bulb held off
+                // must not stay dark for whoever walks in.
+                let from = &self.spec.states[self.state];
+                let kept: Vec<(usize, Target)> = if from.hidden && !from.forget {
+                    let released = |b| {
+                        step.before
+                            .iter()
+                            .any(|(x, i)| *x == b && matches!(i, Input::Release { .. }))
+                    };
+                    self.bulbs
+                        .iter()
+                        .enumerate()
+                        .filter(|&(b, _)| !released(b))
+                        .filter_map(|(b, l)| Some((b, l.bulb.chosen().filter(|t| t.on)?)))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let (state, holds) = self
+                    .memory
+                    .take()
+                    .filter(|m| now - m.at < self.spec.forget_after)
+                    .map_or((self.spec.default, Vec::new()), |m| (m.state, m.holds));
+                self.enter(state, false, now, step, why);
+                // The remembered ones first: what was set since is newer.
+                step.after
+                    .extend(holds.into_iter().chain(kept).map(|(b, target)| {
                         (
                             b,
                             Input::User {
@@ -355,9 +381,7 @@ impl Room {
                             },
                         )
                     }));
-                }
-                None => self.enter(self.spec.default, false, now, step, why),
-            },
+            }
             GoOwned::Toggle(bulbs) => {
                 let any_on = bulbs
                     .iter()

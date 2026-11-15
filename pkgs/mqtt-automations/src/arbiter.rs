@@ -247,6 +247,8 @@ fn within(r: Target, a: Target, b: Target, tol: Tolerance) -> bool {
 #[derive(Debug)]
 pub struct Bulb {
     pub mode: Mode,
+    /// The hold is the state found at startup, not someone's choice.
+    adopted: bool,
     cfg: Config,
     auto: Option<Target>,
     auto_transition: Duration,
@@ -263,6 +265,7 @@ impl Bulb {
     pub fn new(cfg: Config) -> Self {
         Self {
             mode: Mode::Unknown,
+            adopted: false,
             cfg,
             auto: None,
             auto_transition: Duration::ZERO,
@@ -279,6 +282,12 @@ impl Bulb {
             Mode::Held(t) => Some(t),
             _ => None,
         }
+    }
+
+    /// The held value, if someone set it: a bulb merely found that way at
+    /// startup is held too, but nobody chose that.
+    pub fn chosen(&self) -> Option<Target> {
+        self.held().filter(|_| !self.adopted)
     }
 
     /// When to call back with `Input::Tick`, if ever.
@@ -360,6 +369,7 @@ impl Bulb {
             // Covers an off bulb the automation wants on (never wake it on a
             // restart) and an on bulb it wants off (never yank it).
             self.hold(r);
+            self.adopted = true;
             None
         } else {
             self.mode = Mode::Auto;
@@ -369,6 +379,7 @@ impl Bulb {
 
     fn hold(&mut self, value: Target) {
         self.mode = Mode::Held(value);
+        self.adopted = false;
     }
 
     /// Take `r` as what the bulb is now showing, cancelling any transition.

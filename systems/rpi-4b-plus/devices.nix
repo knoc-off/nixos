@@ -98,6 +98,11 @@ let
         id = "0xa4c1381adbb5ffff";
         kind = kinds.presence;
       };
+      motion = {
+        # SONOFF SNZB-03P, PIR.
+        id = "0x8c73dafffe2a5db4";
+        kind = kinds.motion;
+      };
       # innr RB 272 T, E27 tunable white.
       bulb_1 = {
         id = "0xa4c138b3cc6dde4f";
@@ -183,6 +188,11 @@ let
         id = "0xa4c1381ad1beffff";
         kind = kinds.presence;
       };
+      # Tuya TS011F plug, left on: no room script drives it (see `notLamps`).
+      plug = {
+        id = "0xa4c1385aef501143";
+        kind = kinds.plug;
+      };
     };
 
     hallway = {
@@ -222,11 +232,6 @@ let
       cat_motion = {
         id = "0xa4c138ce243fe709";
         kind = kinds.motion;
-      };
-      # Tuya TS011F plug, inactive (was the living room's Carla desk lamp).
-      plug_1 = {
-        id = "0xa4c1385aef501143";
-        kind = kinds.plug;
       };
     };
   };
@@ -280,7 +285,10 @@ rec {
   # Lights and plugs the lighting service owns, per room. Everything of
   # those kinds, except plugs that power something other than a lamp and
   # the unassigned holding pen (no room script drives it).
-  notLamps = [ devices.kitchen.plug ];
+  notLamps = [
+    devices.kitchen.plug
+    devices.bathroom.plug
+  ];
   lit = builtins.mapAttrs (
     _: ds:
     filterAttrs (

@@ -9,7 +9,8 @@
 --     triggers = { <name> = function(c) end },-- event <name> when it turns true
 --     default  = "<state>",  -- where `resume` goes when it remembers nothing
 --     start    = "<state>",  -- at startup and on a reset, which then
---                            -- replays present / <door>.open (default: default)
+--                            -- replays present / <door>.open (default: default);
+--                            -- a room reset out of another state counts as present
 --     forget_after = secs,   -- how long `resume` remembers (default 3600)
 --     states = {
 --       <name> = {

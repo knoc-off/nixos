@@ -1,6 +1,6 @@
 -- Ceiling light and bulbs follow presence and the sun; the two lamp plugs
 -- switch with daylight whether anyone is here or not. Off 30 minutes after
--- the sensor last saw anyone (people sit still here, and mmWave loses
+-- either sensor last saw anyone (people sit still here, and mmWave loses
 -- someone on the sofa). While the house sleeps: dim and warm, lamps off, off
 -- two minutes after.
 --
@@ -19,7 +19,7 @@ local function with_buttons(on)
 end
 
 room{
-  presence = { "livingroom_presence" },
+  presence = { "livingroom_presence", "livingroom_motion" },
   buttons = { button = "livingroom_button" },
   default = "auto",
   start = "off",
