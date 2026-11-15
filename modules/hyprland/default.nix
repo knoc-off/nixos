@@ -134,6 +134,12 @@
         M.qs_overview_cmd = "echo 'no'"
         M.display_scale = ${toString displayScale}
         M.monitor_position = "${config.hyprland.monitorPosition}"
+        -- base16 (dark) as bare hex, e.g. "rgb(" .. env.theme.base0C .. ")"
+        M.theme = { ${
+          lib.concatMapStringsSep ", " (n: ''${n} = "${theme.dark.${n}}"'') (
+            lib.filter (lib.hasPrefix "base") (lib.attrNames theme.dark)
+          )
+        } }
         return M
       '';
     in

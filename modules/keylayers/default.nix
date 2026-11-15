@@ -32,6 +32,7 @@
         "ctrl"
         "shift"
         "alt"
+        "super"
       ];
 
       # A single key/chord action: bare key, modified key, shell command, or a
@@ -124,6 +125,10 @@
             type = types.listOf types.str;
             default = [ ];
           };
+          super = mkOption {
+            type = types.listOf types.str;
+            default = [ ];
+          };
           keys = mkOption {
             type = types.attrsOf actionType;
             default = { };
@@ -141,6 +146,11 @@
             type = types.listOf types.str;
             default = [ ];
             description = "Lua patterns (string.find) the window title must match, on top of `classes`. Empty = class-only.";
+          };
+          capsSuper = mkOption {
+            type = types.bool;
+            default = true;
+            description = "Whether holding caps also holds Super. Disable for apps that react to a bare Super tap (Windows VMs).";
           };
           capsbinds = mkOption {
             type = capsbindsSubmodule;

@@ -55,6 +55,35 @@ hl.config({
 		enabled = true,
 	},
 
+	-- Groups (tabbed windows), themed from base16. Accent (cyan) = active,
+	-- muted = inactive, orange = locked (so a locked group reads at a glance).
+	group = {
+		col = {
+			border_active = "rgb(" .. env.theme.base0C .. ")",
+			border_inactive = "rgb(" .. env.theme.base03 .. ")",
+			border_locked_active = "rgb(" .. env.theme.base09 .. ")",
+			border_locked_inactive = "rgb(" .. env.theme.base02 .. ")",
+		},
+		groupbar = {
+			font_size = 10,
+			height = 18,
+			indicator_height = 0,
+			gradients = true,
+			rounding = 6,
+			gradient_rounding = 6,
+			gaps_in = 4,
+			gaps_out = 4,
+			text_color = "rgb(" .. env.theme.base00 .. ")",
+			text_color_inactive = "rgb(" .. env.theme.base05 .. ")",
+			col = {
+				active = "rgb(" .. env.theme.base0C .. ")",
+				inactive = "rgb(" .. env.theme.base01 .. ")",
+				locked_active = "rgb(" .. env.theme.base09 .. ")",
+				locked_inactive = "rgb(" .. env.theme.base01 .. ")",
+			},
+		},
+	},
+
 	input = {
 		-- Kanata owns the physical Caps key (remapped to rmet + a held layer).
 		-- Disabling the Caps_Lock keysym in the compositor keymap means a press
@@ -388,7 +417,14 @@ end
 
 -- Keybinds
 hl.bind(mainMod .. " + W", hl.dsp.window.close())
-hl.bind(mainMod .. " + SHIFT + L", hl.dsp.exec_cmd(env.noctalia .. " ipc call lockScreen lock"))
+hl.bind(mainMod .. " + SHIFT + L", hl.dsp.exec_cmd(env.noctalia .. " msg session lock"))
+
+-- Screenshot (noctalia's region capture) / region recording toggle
+-- (record-region from modules/noctalia.nix; press again to stop).
+hl.bind("Print", hl.dsp.exec_cmd(env.noctalia .. " msg screenshot-region"))
+hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd(env.noctalia .. " msg screenshot-region"))
+hl.bind("SHIFT + Print", hl.dsp.exec_cmd("record-region"))
+hl.bind(mainMod .. " + SHIFT + R", hl.dsp.exec_cmd("record-region"))
 
 -- Force displays back on. Recovery for a DPMS-off state where the screens are
 -- black but the session is alive (e.g. an errant dpms toggle, or idle DPMS not
@@ -466,6 +502,26 @@ hl.bind(mainMod .. " + p", function()
 
 	hl.dispatch(hl.dsp.exec_raw("focuswindow address:" .. my_addr))
 end)
+
+-- Groups (tabbed windows)
+--   SUPER+G            make/dissolve a group from the focused window
+--   SUPER+SHIFT+G      lock/unlock the focused group (no windows in or out)
+--   SUPER+CTRL+G       lock/unlock ALL groups globally
+--   SUPER+N / SHIFT+N  next/prev tab;  SUPER+CTRL+comma/period reorder the tab
+--   SUPER+CTRL+arrows  pull window into the neighbouring group (or create one)
+--   SUPER+ALT+G        pop the focused window out of its group
+-- (CTRL+h/l and ALT+arrows are left alone: ghostty uses them for splits/prompts.)
+hl.bind(mainMod .. " + g", hl.dsp.group.toggle())
+hl.bind(mainMod .. " + SHIFT + g", hl.dsp.group.lock_active())
+hl.bind(mainMod .. " + CTRL + g", hl.dsp.group.lock())
+hl.bind(mainMod .. " + ALT + g", hl.dsp.window.move({ out_of_group = true }))
+hl.bind(mainMod .. " + n", hl.dsp.group.next())
+hl.bind(mainMod .. " + SHIFT + n", hl.dsp.group.prev())
+hl.bind(mainMod .. " + CTRL + comma", hl.dsp.group.move_window({ forward = false }))
+hl.bind(mainMod .. " + CTRL + period", hl.dsp.group.move_window({ forward = true }))
+for key, dir in pairs({ left = "l", right = "r", up = "u", down = "d" }) do
+	hl.bind(mainMod .. " + CTRL + " .. key, hl.dsp.window.move({ into_or_create_group = dir }))
+end
 
 -- Layout switching
 hl.bind(mainMod .. " + ALT + s", hl.dsp.layout("setlayout, scrolling"))

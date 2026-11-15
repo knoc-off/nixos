@@ -218,7 +218,7 @@
             ]
             # Hyprland owns super+w/h/j/k/l/1-9 (close window, focus/move, workspaces)
             # and eats them before ghostty sees them, so split/tab nav lives on
-            # super+alt instead (Hyprland only binds super+alt+s/d/m).
+            # super+alt instead (Hyprland only binds super+alt+s/d/m/g).
             ++ [
               "super+alt+one=goto_tab:1"
               "super+alt+two=goto_tab:2"

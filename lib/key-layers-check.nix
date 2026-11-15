@@ -77,6 +77,16 @@ let
             titles = [ " — calendar%.google%.com$" ];
             capsbinds.keys.t.key = "t";
           };
+          # capsSuper = false: no rmet hold, plain chords, a super chord.
+          vm = {
+            classes = [ "qemu" ];
+            capsSuper = false;
+            capsbinds = {
+              ctrl = [ "c" ];
+              super = [ "1" ];
+              keys.h.key = "left";
+            };
+          };
         };
       }
     ];

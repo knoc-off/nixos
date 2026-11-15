@@ -103,6 +103,98 @@ in
       pkgs,
       ...
     }:
+    let
+      # Region recorder, bound to the bar's record button and to keybinds in
+      # hyprland.lua. Toggle: a second invocation SIGINTs the running
+      # wl-screenrec (which finalizes the mp4) and exits; the first
+      # invocation then continues with the clipboard/dragon-drop handoff.
+      recordRegion = pkgs.writeShellApplication {
+        name = "record-region";
+        runtimeInputs = with pkgs; [
+          wl-screenrec
+          slurp
+          wl-clipboard
+          libnotify
+          coreutils
+          procps
+          dragon-drop
+          socat
+          jq
+          gawk
+        ];
+        text = ''
+          pkill -INT -x wl-screenrec && exit 0
+
+          outdir="''${HOME}/Videos/recordings"
+          mkdir -p "$outdir"
+          timestamp=$(date +%Y%m%d_%H%M%S)
+          outfile="''${outdir}/recording_''${timestamp}.mp4"
+
+          geometry=$(slurp) || { echo "Selection cancelled"; exit 1; }
+
+          echo "Recording region: $geometry"
+          echo "Output: $outfile"
+          echo "Press Ctrl+C or run record-region again to stop."
+
+          # Trap SIGINT so wl-screenrec exits cleanly and finalizes the mp4
+          trap 'echo ""' INT
+          wl-screenrec --geometry "$geometry" --filename "$outfile" || true
+          trap - INT
+
+          if [ -f "$outfile" ] && [ -s "$outfile" ]; then
+            printf '%s' "$outfile" | wl-copy
+            notify-send -i video-x-generic "Recording saved" "$outfile (path copied)"
+            echo "Saved: $outfile"
+
+            # Spawn dragon-drop for easy drag-and-drop of the recording
+            dragon-drop --and-exit "$outfile" &
+            DRAGON_PID=$!
+            sleep 0.3
+
+            # Background listener: reposition dragon-drop to bottom-right
+            # of the focused monitor whenever the user switches monitors
+            (
+              set +e
+              trap 'exit 0' TERM
+
+              reposition() {
+                mon=$(hyprctl -j monitors | jq -r '
+                  [.[] | select(.focused)][0] |
+                  "\(.x) \(.y) \(.width) \(.height) \(.scale)"')
+                [ -n "$mon" ] || return 0
+                read -r mx my mw mh ms <<< "$mon"
+
+                win=$(hyprctl -j clients | jq -r '
+                  [.[] | select(.class == "dragon-drop")][0] |
+                  "\(.size[0]) \(.size[1])"')
+                [ -n "$win" ] && [ "$win" != "null null" ] || return 0
+                read -r ww wh <<< "$win"
+
+                tx=$(awk "BEGIN { printf \"%d\", $mx + ($mw / $ms) - $ww - 20 }")
+                ty=$(awk "BEGIN { printf \"%d\", $my + ($mh / $ms) - $wh - 20 }")
+                hyprctl dispatch movewindowpixel "exact $tx $ty,class:dragon-drop" \
+                  >/dev/null 2>&1
+                return 0
+              }
+
+              socat -U - \
+                "UNIX-CONNECT:''${XDG_RUNTIME_DIR}/hypr/''${HYPRLAND_INSTANCE_SIGNATURE}/.socket2.sock" \
+                2>/dev/null \
+              | while IFS= read -r ev; do
+                  case "$ev" in focusedmon*) reposition ;; esac
+                done
+            ) &
+            FOLLOW_PID=$!
+
+            wait $DRAGON_PID 2>/dev/null || true
+            kill $FOLLOW_PID 2>/dev/null || true
+          else
+            notify-send -u critical "Recording failed" "No output file produced"
+            exit 1
+          fi
+        '';
+      };
+    in
     {
       imports = [ inputs.noctalia.homeModules.default ];
 
@@ -121,6 +213,7 @@ in
         wl-clipboard
         grim
         slurp
+        recordRegion
       ];
 
       services.cliphist.enable = true;
@@ -156,8 +249,37 @@ in
         # table-of-tables), not an array -- verified by reading the TOML
         # loader directly, since v5's own schema validator treats `position`
         # as a special case emitted outside the normal field list.
+        #
+        # `end` replaces upstream's default list (config_types.h endWidgets)
+        # wholesale, so it's that list plus `screenshot` and `record`.
+        # Screenshot is noctalia's builtin (left = region, right = menu);
+        # record is a custom_button driving record-region above.
         settings = {
-          bar.default.position = "left";
+          bar.default = {
+            position = "left";
+            end = [
+              "media"
+              "tray"
+              "notifications"
+              "clipboard"
+              "network"
+              "bluetooth"
+              "volume"
+              "brightness"
+              "battery"
+              "screenshot"
+              "record"
+              "control-center"
+              "session"
+            ];
+          };
+          widget.record = {
+            type = "custom_button";
+            glyph = "player-record";
+            tooltip = "Record region (click again to stop)";
+            actions.left = "exec ${lib.getExe recordRegion}";
+          };
+          shell.screenshot.freeze_screen = true;
           theme = {
             source = "custom";
             custom_palette = "base16";

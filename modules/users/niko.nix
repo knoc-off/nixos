@@ -135,6 +135,23 @@
                     ctrl = presets.baseCtrlKeys;
                     keys = presets.navKeys;
                   };
+                  # QEMU Windows VM: a held Super makes Windows pop Start, so
+                  # caps carries no Super here. Only the listed keys reach
+                  # Hyprland, as quick Super+key chords (workspaces, overview,
+                  # dropdown) -- enough to get back out of the VM.
+                  layers.windows-vm = {
+                    classes = [ "qemu" ];
+                    capsSuper = false;
+                    capsbinds = {
+                      ctrl = presets.baseCtrlKeys;
+                      super = [
+                        "tab"
+                        "grv"
+                      ]
+                      ++ map toString (lib.range 1 9);
+                      keys = presets.navKeys;
+                    };
+                  };
                 };
               }
 

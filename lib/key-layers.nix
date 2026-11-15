@@ -14,16 +14,22 @@
 #                                               # re-evaluate on title change.
 #
 # capsbinds: keys remapped when caps is held
-#   Bulk shorthand:  ctrl = ["a" "b" "c"];   alt = ["1" "2" "3"];
+#   Bulk shorthand:  ctrl = ["a" "b" "c"];   alt = ["1" "2" "3"];   (also shift, super)
 #   Per-key actions:  keys = { a = "ctrl"; b = { mod = "shift"; key = "z"; }; };
 #
 #   Per-key action values (string = modifier shorthand):
-#     "ctrl" / "shift" / "alt"        -> modifier + same key
+#     "ctrl" / "shift" / "alt" / "super" -> modifier + same key
 #     { mod = "ctrl"; }               -> modifier + same key  (explicit)
 #     { key = "z"; }                  -> bare key, no modifier
 #     { mod = "shift"; key = "z"; }   -> modifier + different key
 #     { cmd = "some-command"; }       -> run a command
 #     { raw = "(tap-hold 200 ...)"; } -> raw kanata action (escape hatch)
+#
+# capsSuper (default true): caps holds Super while pressed. Set false for
+# windows whose app reacts to a bare Super tap (e.g. a Windows VM opening
+# Start): caps then only activates the layer, capsbinds emit plain chords,
+# and unlisted keys pass through bare. List keys as "super" to keep a few
+# Hyprland binds reachable via a quick Super+key chord.
 #
 # binds: keys remapped unconditionally (no caps required)
 #   Simple values (string = target key):
@@ -83,6 +89,7 @@ let
     ctrl = "C";
     shift = "S";
     alt = "A";
+    super = "M";
   };
   modNames = builtins.attrNames modPrefix;
 
@@ -92,6 +99,7 @@ let
     ctrl = "lctl";
     shift = "lsft";
     alt = "lalt";
+    super = "lmet";
   };
 
   # Fork configuration
@@ -159,9 +167,12 @@ let
   # `unmod` rejects output-chord syntax (e.g. `C-a`); it only accepts bare key
   # names. So when the action carries a modifier we emit the component keys
   # (`lctl a`) rather than the chord (`C-a`).
+  #
+  # Layers with `capsSuper = false` never hold rmet, so there is nothing to
+  # suppress: the action compiles to a plain chord.
   compileCapsAction =
-    keyName: action:
-    if action ? raw || action ? cmd then
+    capsSuper: keyName: action:
+    if action ? raw || action ? cmd || !capsSuper then
       compileKeyExpr keyName action
     else
       let
@@ -356,16 +367,17 @@ let
 
       # Normalize capsbinds for all layers
       normalizedCaps = lib.mapAttrs (_: layer: normalizeCapsBinds (layer.capsbinds or { })) layers;
+      capsSuperOf = n: layers.${n}.capsSuper or true;
 
       # Caps alias generation
       allCapsAliases =
         let
           pairs = lib.concatLists (
             lib.mapAttrsToList (
-              _: keyMap:
+              n: keyMap:
               lib.mapAttrsToList (keyName: action: {
                 inherit keyName action;
-                compiled = compileCapsAction keyName action;
+                compiled = compileCapsAction (capsSuperOf n) keyName action;
               }) keyMap
             ) normalizedCaps
           );
@@ -379,9 +391,9 @@ let
         ) { } pairs;
 
       getCapsAliasName =
-        keyName: action:
+        capsSuper: keyName: action:
         let
-          compiled = compileCapsAction keyName action;
+          compiled = compileCapsAction capsSuper keyName action;
         in
         "caps-${keyName}-${builtins.hashString "md5" compiled}";
 
@@ -422,9 +434,11 @@ let
 
       # Layermap generation
       mkCapsLayermap =
-        keyMap:
+        n:
         lib.concatStringsSep "  " (
-          lib.mapAttrsToList (keyName: action: "${keyName} @${getCapsAliasName keyName action}") keyMap
+          lib.mapAttrsToList (
+            keyName: action: "${keyName} @${getCapsAliasName (capsSuperOf n) keyName action}"
+          ) normalizedCaps.${n}
         );
 
       mkBindEntries =
@@ -502,7 +516,10 @@ let
             panic (on-press tap-vkey relall)
 
             ${lib.concatStringsSep "\n      " (
-              map (n: "cap-${n} (multi @heal rmet @dbl (layer-while-held shortcuts-${n}))") layerNames
+              map (
+                n:
+                "cap-${n} (multi @heal ${lib.optionalString (capsSuperOf n) "rmet "}@dbl (layer-while-held shortcuts-${n}))"
+              ) layerNames
             )}
 
             ${lib.concatStringsSep "\n      " allAliasLines}
@@ -523,7 +540,7 @@ let
 
           ${lib.concatStringsSep "\n    " (
             map (
-              n: "(deflayermap (shortcuts-${n})\n      ${mkCapsLayermap normalizedCaps.${n}}\n    )"
+              n: "(deflayermap (shortcuts-${n})\n      ${mkCapsLayermap n}\n    )"
             ) layerNames
           )}
         '';
