@@ -153,7 +153,16 @@ in
     gvfs.enable = true;
     devmon.enable = true;
     udisks2.enable = true;
-    upower.enable = true;
+    upower = {
+      enable = true;
+      # upower needs low > critical > action, so critical moves up with action.
+      percentageCritical = 15;
+      percentageAction = 10;
+      # Resume needs no resume=/resume_offset= here: systemd writes the
+      # swapfile location to the HibernateLocation EFI variable and the
+      # systemd initrd reads it back.
+      criticalPowerAction = "Hibernate";
+    };
     accounts-daemon.enable = true;
 
     logind.settings.Login = {
@@ -282,6 +291,11 @@ in
       "fs.inotify.max_user_instances" = 1024;
     };
   };
+
+  # Make the hibernation image as small as possible. With the kernel default
+  # (2/5 of RAM) a loaded session missed the half-of-RAM limit and failed
+  # with "PM: hibernation: Not enough free memory".
+  systemd.tmpfiles.rules = [ "w /sys/power/image_size - - - - 0" ];
 
   # Compressed in-RAM swap. zstd compresses typical app memory ~3:1 at
   # RAM speed, which absorbs pressure spikes without thrashing the slow
