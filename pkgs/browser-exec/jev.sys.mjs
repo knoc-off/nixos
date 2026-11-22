@@ -196,6 +196,8 @@ export function makeJev(pageEval, pageWorld) {
           "If the user asked for that: click(ref, target, {confirm: true})"
       );
     }
+    // Shown to the user on the tab's frame (bridge.sys.mjs, A).
+    target?.note?.(`${kind} ${JSON.stringify(a.label)}`);
     const r = await act(a, page, { text, target });
     if (r?.stale) throw new Error(`[${ref}] ${r.stale}: snap() again`);
     return changed(page, target);

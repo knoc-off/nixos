@@ -155,6 +155,12 @@ hl.on("window.open", function(window)
 	if window.floating then
 		return
 	end
+	-- The layout dispatches below act on the focused window; a window opened
+	-- unfocused (e.g. redirected off the dropdown) must not trigger them.
+	local active = hl.get_active_window()
+	if not active or active.address ~= window.address then
+		return
+	end
 
 	-- Auto-stack: if the previously focused window is alone in its column,
 	-- stack the new window on top of it instead of creating a new column.
@@ -339,14 +345,25 @@ do
 	hl.window_rule({
 		match = { class = drop_class },
 		float = true,
-		size = "monitor_w (monitor_h*0.5)",
-		move = "0 0",
+		-- Bottom half, 75% wide and centered: slidevert brings a special
+		-- workspace in from the bottom edge, so that is where it sits.
+		size = "(monitor_w*0.75) (monitor_h*0.5)",
+		move = "(monitor_w*0.125) (monitor_h*0.5)",
 		no_max_size = true,
 	})
 
 	hl.workspace_rule({
 		workspace = "special:" .. drop_ws,
 		animation = "slidevert",
+	})
+
+	-- A window opened while the dropdown is up would map onto its special
+	-- workspace; send it to the regular workspace underneath instead ("m+0"
+	-- skips specials). Hyprland forces that redirect silent, so the dropdown
+	-- stays open and focused.
+	hl.window_rule({
+		match = { workspace = "special:" .. drop_ws, class = "negative:" .. drop_class },
+		workspace = "m+0",
 	})
 
 	-- TODO: firefox, dropdown
@@ -406,6 +423,23 @@ hl.window_rule({ match = { class = "dragon-drop" }, float = true })
 hl.window_rule({ match = { class = "dragon-drop" }, pin = true })
 hl.window_rule({ match = { class = "dragon-drop" }, no_initial_focus = true })
 hl.window_rule({ match = { class = "dragon-drop" }, move = "(monitor_w-window_w-20) (monitor_h-window_h-20)" })
+
+-- browser-exec's pop-out: the tab an agent works in, moved out of a Firefox
+-- that is off screen (pkgs/browser-exec/bridge.sys.mjs, popOut). Firefox only
+-- runs a page while the compositor draws its window, so this one is pinned to
+-- every workspace, where it doubles as a live view of what the agent does.
+-- render_unfocused covers it being hidden behind a fullscreen window. That
+-- effect cannot be switched off again for a window (Hyprland 0.57.2), which is
+-- why it is on this short-lived window and not on class "firefox".
+hl.window_rule({
+	match = { class = "firefox-agent" },
+	float = true,
+	pin = true,
+	no_initial_focus = true,
+	size = "(monitor_w*0.4) (monitor_h*0.4)",
+	move = "(monitor_w-window_w-20) (monitor_h-window_h-20)",
+	render_unfocused = true,
+})
 
 -- Confine floating windows (allow 70% off-screen)
 if hl.plugin.confined_floats ~= nil then
@@ -534,26 +568,21 @@ for i = 1, 9 do
 	hl.bind(mainMod .. " + SHIFT + " .. i, hl.dsp.window.move({ workspace = i }))
 end
 
--- Media keys (locked + repeating)
-hl.bind(
-	"XF86AudioRaiseVolume",
-	hl.dsp.exec_cmd(env.wpctl .. " set-volume @DEFAULT_AUDIO_SINK@ 5%+ -l 1.0"),
-	{ locked = true, repeating = true }
-)
-hl.bind(
-	"XF86AudioLowerVolume",
-	hl.dsp.exec_cmd(env.wpctl .. " set-volume @DEFAULT_AUDIO_SINK@ 5%-"),
-	{ locked = true, repeating = true }
-)
-hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd(env.brightnessctl .. " set +5%"), { locked = true, repeating = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd(env.brightnessctl .. " set 5%-"), { locked = true, repeating = true })
+-- Media keys (locked + repeating). submap_universal: they keep working inside
+-- submaps such as the scroll-overview one.
+local REPEAT = { locked = true, repeating = true, submap_universal = true }
+local ONCE = { locked = true, submap_universal = true }
+hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd(env.wpctl .. " set-volume @DEFAULT_AUDIO_SINK@ 5%+ -l 1.0"), REPEAT)
+hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd(env.wpctl .. " set-volume @DEFAULT_AUDIO_SINK@ 5%-"), REPEAT)
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd(env.brightnessctl .. " set +5%"), REPEAT)
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd(env.brightnessctl .. " set 5%-"), REPEAT)
 
 -- Media keys (locked only)
-hl.bind("XF86AudioMute", hl.dsp.exec_cmd(env.wpctl .. " set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true })
-hl.bind("XF86AudioNext", hl.dsp.exec_cmd(env.playerctl .. " next"), { locked = true })
-hl.bind("XF86AudioPrev", hl.dsp.exec_cmd(env.playerctl .. " previous"), { locked = true })
-hl.bind("XF86AudioPlay", hl.dsp.exec_cmd(env.playerctl .. " play-pause"), { locked = true })
-hl.bind("XF86AudioPause", hl.dsp.exec_cmd(env.playerctl .. " play-pause"), { locked = true })
+hl.bind("XF86AudioMute", hl.dsp.exec_cmd(env.wpctl .. " set-mute @DEFAULT_AUDIO_SINK@ toggle"), ONCE)
+hl.bind("XF86AudioNext", hl.dsp.exec_cmd(env.playerctl .. " next"), ONCE)
+hl.bind("XF86AudioPrev", hl.dsp.exec_cmd(env.playerctl .. " previous"), ONCE)
+hl.bind("XF86AudioPlay", hl.dsp.exec_cmd(env.playerctl .. " play-pause"), ONCE)
+hl.bind("XF86AudioPause", hl.dsp.exec_cmd(env.playerctl .. " play-pause"), ONCE)
 
 -- Mouse binds
 hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(), { mouse = true })

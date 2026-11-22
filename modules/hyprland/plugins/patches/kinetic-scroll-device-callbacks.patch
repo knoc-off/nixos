@@ -17,15 +17,17 @@ index 6d66a02..a5540dd 100644
      auto event = e;
      g_pKineticState->onAxis(event);
      // Don't cancel - let the original scroll event pass through to the app
-@@ -161,15 +165,29 @@ static void registerConfigValues() {
+@@ -161,15 +165,31 @@ static void registerConfigValues() {
      HyprlandAPI::addConfigValueV2(PHANDLE, makeShared<CIntValue>("plugin:kinetic-scroll:stop_on_focus", "Stop inertia on focus change", 0));
  }
  
-+static size_t g_lastPointerCount = 0;
++static std::vector<const IPointer*> g_lastPointers;
 +
  static void registerTouchpadCallbacks() {
 +    g_pTouchpadCallbacks.clear();
-+    g_lastPointerCount = g_pInputManager->m_pointers.size();
++    g_lastPointers.clear();
++    for (const auto& pointer : g_pInputManager->m_pointers)
++        g_lastPointers.push_back(pointer.get());
 +
      for (const auto& pointer : g_pInputManager->m_pointers) {
 -        if (!pointer || !pointer->m_isTouchpad)
@@ -48,16 +50,20 @@ index 6d66a02..a5540dd 100644
          g_pTouchpadCallbacks.emplace_back(pointer->m_pointerEvents.motion.listen([](const IPointer::SMotionEvent&) {
              if (g_pKineticState)
                  g_pKineticState->onTouchpadContact();
-@@ -181,6 +199,17 @@ static void registerTouchpadCallbacks() {
+@@ -181,6 +201,21 @@ static void registerTouchpadCallbacks() {
      }
  }
  
 +// PLUGIN_INIT runs before Hyprland has finished enumerating input devices, so
 +// the initial pass can attach zero listeners and kinetic scrolling silently
 +// never engages. There is no device-added event on the bus, so re-scan lazily
-+// whenever the pointer set has changed since the last registration.
++// whenever the pointer set has changed since the last registration. Compare
++// identities, not the count: a device can be replaced at the same count.
 +static void refreshTouchpadCallbacksIfDevicesChanged() {
-+    if (g_pInputManager->m_pointers.size() == g_lastPointerCount)
++    std::vector<const IPointer*> now;
++    for (const auto& pointer : g_pInputManager->m_pointers)
++        now.push_back(pointer.get());
++    if (now == g_lastPointers)
 +        return;
 +
 +    registerTouchpadCallbacks();

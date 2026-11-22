@@ -13,6 +13,8 @@ in
 
   # Headscale-assigned tailnet IPs, by host.
   tailnet = import ./tailnet.nix;
+  # Public IPv4 addresses, by host.
+  publicIp = import ./public-ip.nix;
   ssh = import ./ssh.nix;
   nixCache = import ./nix-cache.nix;
 

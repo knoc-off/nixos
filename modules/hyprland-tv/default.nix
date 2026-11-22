@@ -1,4 +1,5 @@
 {
+  self,
   ...
 }:
 {
@@ -41,13 +42,12 @@
         M.wpctl = "${pkgs.wireplumber}/bin/wpctl"
         M.playerctl = "${lib.getExe pkgs.playerctl}"
         M.display_scale = ${toString displayScale}
-        M.qs = "${lib.getExe config.programs.tv-files.quickshellPackage}"
+        M.tv_remote = "${lib.getExe self.packages.${system}.tv-remote}"
         return M
       '';
     in
     {
-      # Idle policy (screen blanking + service teardown) lives in the tv-away
-      # module, which owns hypridle so both fire off a single timeout.
+      # Idle policy lives in modules/users/tv/power.nix, which owns hypridle.
       wayland.windowManager.hyprland = {
         enable = true;
         package = upkgs.hyprland;

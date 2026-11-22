@@ -299,8 +299,8 @@
 
     minecraft-modpack = {
       # url = "github:knoc-off/minecraft-modpack";
-      # Temporary: local checkout (the jail's ~/scratch on the host).
-      url = "path:/home/niko/.local/share/opencode-jails/8feae18/scratch/minecraft-modpack";
+      url = "path:/home/knoff/workspaces/minecraft";
+
       inputs.nixpkgs.follows = "nixpkgs-unstable";
       inputs.nix-minecraft.follows = "nix-minecraft";
     };
@@ -316,7 +316,7 @@
     # snake_case keys rather than camelCase JSON. Repo also renamed
     # noctalia-shell -> noctalia.
     noctalia = {
-      url = "github:noctalia-dev/noctalia/v5.0.0-beta.10";
+      url = "github:noctalia-dev/noctalia/v5.5.0";
       inputs = {
         nixpkgs.follows = "nixpkgs";
       };

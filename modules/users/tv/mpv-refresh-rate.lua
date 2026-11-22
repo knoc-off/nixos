@@ -31,6 +31,13 @@ local function run(args)
 	return r.stdout
 end
 
+-- Also to the journal: mpv's own log is kept nowhere, and the journal is where
+-- a "no signal" gets lined up against what the output was told to do.
+local function log(s)
+	msg.info(s)
+	run({ "@logger@", "-t", "mpv-refresh-rate", s })
+end
+
 local function monitor()
 	local out = run({ hyprctl, "-j", "monitors" })
 	local list = out and utils.parse_json(out)
@@ -62,7 +69,7 @@ local function same(a, b)
 end
 
 local function apply(m, s)
-	msg.info(string.format("%s -> %dx%d@%.2f %d-bit %s", m.name, m.width, m.height, s.rate, s.bitdepth, s.cm))
+	log(string.format("%s -> %dx%d@%.2f %d-bit %s", m.name, m.width, m.height, s.rate, s.bitdepth, s.cm))
 	run({
 		hyprctl,
 		"eval",
@@ -121,6 +128,7 @@ local function restore()
 		-- SCDC status both report a locked link; a DPMS off/on re-sync brings
 		-- it back. Detached: mpv is exiting and must not wait on the sleeps.
 		local dpms = hyprctl .. " dispatch 'hl.dsp.dpms({ action = \"%s\" })'"
+		log("restored, re-syncing " .. m.name)
 		mp.command_native({
 			name = "subprocess",
 			args = { "/bin/sh", "-c", "sleep 1; " .. dpms:format("disable") .. "; sleep 2; " .. dpms:format("enable") },

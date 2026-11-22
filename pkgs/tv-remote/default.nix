@@ -8,8 +8,9 @@
   findutils,
   hyprland,
   jq,
+  pipewire,
+  procps,
   systemd,
-  quickshell,
 }:
 writeShellApplication {
   name = "tv-remote";
@@ -19,8 +20,9 @@ writeShellApplication {
     findutils
     hyprland
     jq
+    pipewire
+    procps
     systemd
-    quickshell
   ];
 
   text = ''
@@ -59,9 +61,9 @@ writeShellApplication {
       next|prev   focus the next/previous window along the tape
       close       close the focused window
       launcher    toggle the noctalia launcher
-      files       toggle the couch file browser
       app NAME    focus NAME if running, else start it (firefox, spotify, jellyfin)
-      sleep       blank the screen and tear down tv-active.target
+      playing [NAME]  focus the window that is playing audio, else app NAME
+      sleep       stop the whole TV stack (the Ins key brings it back)
     EOF
     }
 
@@ -76,7 +78,23 @@ writeShellApplication {
       # From $PATH deliberately: this must hit the noctalia instance actually
       # running in the session, not a separately built one.
       launcher) noctalia msg panel-toggle launcher ;;
-      files) qs -c tv-files ipc call browser toggle ;;
+      playing)
+        # A running PipeWire output stream names its client's pid, which is
+        # often a helper process; walk up until a window owns it.
+        clients="$(hyprctl -j clients)"
+        for pid in $(pw-dump | jq -r '.[]
+          | select(.info.props["media.class"] == "Stream/Output/Audio" and .info.state == "running")
+          | .info.props["application.process.id"] // empty'); do
+          while [ "''${pid:-0}" -gt 1 ]; do
+            if jq -e --argjson p "$pid" 'any(.[]; .pid == $p)' <<<"$clients" >/dev/null; then
+              dispatch "hl.dsp.focus({ window = \"pid:$pid\" })"
+              exit 0
+            fi
+            pid="$(ps -o ppid= -p "$pid" | tr -d ' ')" || break
+          done
+        done
+        if [ -n "''${2:-}" ]; then exec "$0" app "$2"; fi
+        ;;
       app)
         case "''${2:-}" in
           firefox)
@@ -106,10 +124,9 @@ writeShellApplication {
         esac
         ;;
       sleep)
-        # tv-away.service is the same path hypridle's timeout uses -- one
-        # canonical way to put the box to sleep.
-        systemctl --user start tv-away.service
-        dispatch 'hl.dsp.dpms({ action = "disable" })'
+        # The same unit the idle timeout and the Ins key end up in. It kills
+        # this session, caller included, hence --no-block.
+        systemctl start --no-block tv-off.service
         ;;
       -h | --help | "") usage ;;
       *) echo "tv-remote: unknown command $1" >&2; usage >&2; exit 1 ;;

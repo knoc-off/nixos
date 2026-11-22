@@ -38,6 +38,8 @@ in
     "services/sabnzbd/password"
     "services/indexers/nzbgeek/api-key"
     "services/indexers/nzbfinder/api-key"
+    "services/indexers/drunkenslug/api-key"
+    "services/indexers/ninjacentral/api-key"
     "services/usenet/frugal/username"
     "services/usenet/frugal/password"
     "services/usenet/bulknews/username"
@@ -92,6 +94,14 @@ in
           {
             name = "NZBFinder";
             apiKey = secret "services/indexers/nzbfinder/api-key";
+          }
+          {
+            name = "DrunkenSlug";
+            apiKey = secret "services/indexers/drunkenslug/api-key";
+          }
+          {
+            name = "NinjaCentral";
+            apiKey = secret "services/indexers/ninjacentral/api-key";
           }
         ];
       };
@@ -174,10 +184,18 @@ in
     # space efficiency is the goal. Size only breaks ties after quality and score,
     # so preferred_ratio = 0 picks the smallest among equals and caps do the rest.
     recyclarr = let
-      efficient = profile: ids: [{
-        trash_ids = ids;
-        assign_scores_to = [{ name = profile; score = 1000; }];
-      }];
+      efficient = profile: ids: noHdr: [
+        {
+          trash_ids = ids;
+          assign_scores_to = [{ name = profile; score = 1000; }];
+        }
+        # SDR x265 below 2160p also matches this one at -10000, which would
+        # cancel the bonus (net -9000, rejected).
+        {
+          trash_ids = [ noHdr ];
+          assign_scores_to = [{ name = profile; score = 0; }];
+        }
+      ];
     in {
       enable = true;
       radarrQuality = "4K";
@@ -191,7 +209,7 @@ in
         custom_formats = efficient "[SQP] SQP-1 (2160p)" [
           "dc98083864ea246d05a42df0d05f81cc" # x265 (HD)
           "cae4ca30163749b891686f95532519bd" # AV1
-        ];
+        ] "839bea857ed2c0a8e084f3cbdbd65ecb"; # x265 (no HDR/DV)
       };
       config.sonarr.sonarr = {
         # The "series" guide sizes are effectively uncapped; MB per minute:
@@ -210,7 +228,7 @@ in
         custom_formats = efficient "WEB-2160p (Alternative)" [
           "47435ece6b99a0b477caf360e79ba0bb" # x265 (HD)
           "15a05bc7c1a36e2b57fd628f8977e2fc" # AV1
-        ];
+        ] "9b64dff695c2115facf1b6ea59c9bd07"; # x265 (no HDR/DV)
       };
     };
 

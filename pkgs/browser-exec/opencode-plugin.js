@@ -472,7 +472,10 @@ const DESCRIPTION =
   "tab; an unlocked background tab is throttled, so its menus and " +
   "scrolling lag by seconds. Later calls default to it (no `tab` " +
   "needed), other sessions are refused on it, and the user sees an " +
-  "orange frame, plus a live thumbnail while they are on another tab. " +
+  "orange frame showing your `intent` (give one with any call), plus a " +
+  "live thumbnail while they are on another tab. If the browser window " +
+  "is off screen, the tab moves into a small floating window of its own " +
+  "until it is unlocked; its tab id stays the same. " +
   "click/fill/select refuse to run without a `tab` or a lock; reads " +
   "without either use the focused tab. Unlock when done (a lock lapses " +
   "after 5 idle minutes).\n" +
@@ -569,8 +572,9 @@ const INPUT = {
     description: str("One-line summary. Required the first time a `name` is saved."),
     message: str("Git commit message for this save."),
     intent: str(
-      "Required with an unsaved `script` over 200 characters: one line on what it is " +
-        "for (e.g. 'read visible log rows on Datadog'). Checked against saved snippets.",
+      "One line on what this call is for (e.g. 'open the billing menu'), on any call: " +
+        "the user reads it on the locked tab while you work. Required with an unsaved " +
+        "`script` over 200 characters, where it is also checked against saved snippets.",
     ),
     force: bool("Run an unsaved `script` even though a saved snippet was judged to do the same."),
     timeout: {
@@ -590,12 +594,13 @@ const INPUT = {
 };
 
 // Per-request context for the bridge (see runChrome in bridge.sys.mjs): the
-// call's tab and who is asking, as a leading comment. "/" is escaped so a
-// URL cannot close the comment.
-export function ctxComment(tab, holder) {
+// call's tab, who is asking and what for (shown on the locked tab), as a
+// leading comment. "/" is escaped so a URL cannot close the comment.
+export function ctxComment(tab, holder, intent) {
   const ctx = {};
   if (tab != null && tab !== "") ctx.tab = /^\d+$/.test(String(tab)) ? Number(tab) : String(tab);
   if (holder) ctx.holder = holder;
+  if (intent) ctx.intent = String(intent).trim().slice(0, 200);
   return `/*bx:${JSON.stringify(ctx).replace(/\//g, "\\u002f")}*/\n`;
 }
 
@@ -627,7 +632,7 @@ export function actionScript(a) {
 }
 
 async function execute(args, holder) {
-  const ctx = ctxComment(args.tab, holder);
+  const ctx = ctxComment(args.tab, holder, args.intent);
   if (!args.script && !args.name) {
     const actions = actionScript(args);
     if (actions) {

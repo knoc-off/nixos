@@ -89,6 +89,14 @@ const idOf = (obj) => {
 // id went stale after a redirect ("no tab with id"). browserId stays.
 const tabId = (browser) => browser.browserId;
 
+// The app id (Wayland) / WM_CLASS of a pop-out window, see popOut. The
+// compositor rule that floats and pins it matches on this
+// (modules/hyprland/hyprland.lua).
+const AGENT_CLASS = "firefox-agent";
+const isPop = (w) => w.document?.documentElement?.getAttribute("windowclass") === AGENT_CLASS;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 const allWins = () => {
   try {
     return Array.from(Services.wm.getEnumerator("navigator:browser"));
@@ -103,7 +111,13 @@ const allWins = () => {
 const getWin = (target) => {
   const id = target && typeof target === "object" ? target.window : target;
   if (id == null) {
-    return Services.wm.getMostRecentWindow("navigator:browser");
+    const w = Services.wm.getMostRecentWindow("navigator:browser");
+    // Never a pop-out (see popOut): that is one agent's tab, not the browser
+    // the user is in. A window that just opened counts as the most recent
+    // one even though it never had focus.
+    // shortcut: with several normal windows this takes the oldest, not the
+    // last used; switch to BrowserWindowTracker.orderedWindows if that matters.
+    return w && isPop(w) ? allWins().find((x) => !isPop(x)) || w : w;
   }
   return allWins().find((w) => idOf(w) === id) || null;
 };
@@ -125,7 +139,7 @@ const windows = () =>
     id: idOf(w),
     title: w.document && w.document.title,
     tabs: w.gBrowser ? w.gBrowser.tabs.length : 0,
-    active: w === Services.wm.getMostRecentWindow("navigator:browser"),
+    active: w === getWin(),
   }));
 
 const tabsOf = (target) => {
@@ -251,15 +265,19 @@ const targetBrowser = (target) => {
 // A session locks the tab it is working in. That does three things: the tab
 // becomes that session's default target (no racing the user's focus), any
 // other session that touches it is refused ("busy"), and the user can see it
-// -- an orange frame around the page, and while they are on another tab a
-// small live picture of it in the corner (click it to go there).
+// -- an orange frame around the page that says what the agent is doing, and
+// while they are on another tab a small live picture of it in the corner
+// (click it to go there). If the whole window is off screen the tab moves
+// into a window of its own (see popOut).
 // A lock lapses after LOCK_TTL_MS without a call from its holder, so a
 // session that died does not leave a tab framed forever.
 // It is etiquette between sessions and a signal to the user, not a security
 // boundary: chrome-world code can reach any tab by other means.
 const LOCK_TTL_MS = 5 * 60 * 1000;
 const PIP_WIDTH = 320;
-const locks = new Map(); // browserId -> { holder, until, browser, canvas, timer }
+// browserId -> { id, holder, until, browser, canvas, frame, label, timer,
+//                intent?, home?, popping? }
+const locks = new Map();
 // Not browser.ownerGlobal: that reads undefined from this module's global.
 const winOf = (browser) => browser.ownerDocument.defaultView;
 
@@ -267,13 +285,137 @@ const winOf = (browser) => browser.ownerDocument.defaultView;
 // timers drop to about one tick a second, so a click arrives but the menu it
 // opens, or a smooth scroll, shows up seconds later or not at all. A locked
 // tab is kept running as if it were visible.
-// That does not always work: with the window on another workspace, and
-// sometimes with it on screen, a forced-active tab gets no animation frames
-// at all, which is worse than one a second. So every action measures it (see
-// A in mkSandbox) and falls back to the throttled page, waiting in frames.
+// That only helps while the window itself is drawn. Firefox takes its frames
+// from the compositor, which sends none to a window on another workspace: a
+// second later Firefox calls the window occluded and a forced-active tab in
+// it gets no animation frames at all, worse than one a second. Such a tab is
+// popped out (see popOut). Every action still measures it (see A in
+// mkSandbox) and falls back to the throttled page, waiting in frames.
 const wake = (browser, on) => {
   browser.renderLayers = on;
   browser.docShellIsActive = on;
+};
+
+// A popped-out page is laid out at 1/POP_SCALE the size of its small window
+// and drawn scaled down: laid out as narrow as the window, most sites would
+// switch to their mobile version under the agent.
+const POP_SCALE = 0.5;
+const SCALED = {
+  minWidth: 100 / POP_SCALE + "%",
+  minHeight: 100 / POP_SCALE + "%",
+  transform: "scale(" + POP_SCALE + ")",
+  transformOrigin: "0 0",
+};
+
+// A pop-out is something to watch, not a browser: no toolbars, no sidebar
+// (whatever sits beside the tabs in #browser), only the page.
+const POP_SHEET =
+  "data:text/css," +
+  encodeURIComponent("#navigator-toolbox, #browser > :not(#tabbrowser-tabbox) { display: none !important; }");
+
+const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + "\u2026" : s);
+// With no address bar the label of a pop-out has to say which site it is on.
+const relabel = (l) => {
+  let host = "";
+  try {
+    if (l.home) host = l.browser.currentURI.displayHost + " \u2014 ";
+  } catch (_) {} // about:blank and the like have no host
+  l.label.textContent = host + short(l.intent, 120);
+};
+const showIntent = (l, text) => {
+  l.intent = text;
+  relabel(l);
+};
+
+// The lock's visible parts, in the window its tab is in now.
+const adorn = (l) => {
+  const { browser } = l;
+  const win = winOf(browser);
+  const el = (name, css) => {
+    const e = win.document.createElementNS("http://www.w3.org/1999/xhtml", name);
+    e.style.cssText = css;
+    return e;
+  };
+  l.canvas = el(
+    "canvas",
+    "position:fixed;right:16px;bottom:16px;z-index:2147483647;cursor:pointer;" +
+      "border:2px solid orange;border-radius:6px;box-shadow:0 4px 16px #0008"
+  );
+  l.canvas.hidden = true;
+  l.canvas.title = "An agent is working in this tab";
+  l.canvas.addEventListener("click", () => {
+    win.gBrowser.selectedTab = win.gBrowser.getTabForBrowser(browser);
+  });
+  win.document.documentElement.appendChild(l.canvas);
+  // Sizes are divided by the scale so they come out the same on screen.
+  const k = l.home ? POP_SCALE : 1;
+  if (l.home) Object.assign(browser.parentElement.style, SCALED);
+  // A layer in the tab's own stack, above the page. An outline on the
+  // container is painted under the page and only showed as a 1px sliver.
+  l.frame = el("div", "position:relative;pointer-events:none;z-index:1;border:" + 3 / k + "px solid orange");
+  l.label = el(
+    "span",
+    "position:absolute;top:0;left:50%;transform:translateX(-50%);max-width:80%;" +
+      "overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:orange;color:black;" +
+      "font:" + 11 / k + "px sans-serif;padding:" + 2 / k + "px " + 10 / k + "px;" +
+      "border-radius:0 0 " + 6 / k + "px " + 6 / k + "px"
+  );
+  l.frame.appendChild(l.label);
+  browser.parentElement.appendChild(l.frame);
+  showIntent(l, l.intent || "agent working here");
+};
+
+const strip = (l) => {
+  l.canvas.remove();
+  l.frame.remove();
+  const stack = l.browser.parentElement; // null once the tab has left its window
+  if (stack) for (const k in SCALED) stack.style[k] = "";
+};
+
+// ---- pop-out ----
+//
+// A locked tab in a window that is off screen is moved into a window of its
+// own, and back when the lock goes. The new window carries AGENT_CLASS, which
+// the compositor is told to float and show on every workspace: always drawn,
+// so it always gets frames, and the user can watch the agent from anywhere.
+// With no such rule it is an ordinary new window, which is drawn as well.
+// The tab keeps its id and its page: the browser is swapped, not reloaded.
+// If Firefox quits meanwhile, session restore brings the pop-out back as a
+// normal window.
+const popOut = async (l) => {
+  if (!l || l.home) return false;
+  return (l.popping ??= (async () => {
+    const win = winOf(l.browser);
+    const tab = win.gBrowser.getTabForBrowser(l.browser);
+    const index = win.gBrowser.tabs.indexOf(tab);
+    // null for the window's only tab, which stays where it is.
+    const pop = win.gBrowser.replaceTabWithWindow(tab);
+    if (!pop) return false;
+    // Before the window is shown: compositor rules apply to a window as it
+    // appears, and Firefox copies the attribute to the app id when it loads.
+    pop.addEventListener(
+      "DOMContentLoaded",
+      () => {
+        pop.document.documentElement.setAttribute("windowclass", AGENT_CLASS);
+        pop.windowUtils.loadSheetUsingURIString(POP_SHEET, pop.windowUtils.USER_SHEET);
+      },
+      { once: true }
+    );
+    // The new window takes the tab over while it starts up.
+    const arrived = () => pop.gBrowser?.selectedBrowser.browserId === l.id;
+    for (let i = 0; i < 100 && !arrived(); i++) await sleep(50);
+    if (!arrived()) return false; // the lock then lapses with its browser
+    strip(l);
+    l.home = { win, index };
+    l.browser = pop.gBrowser.selectedBrowser;
+    adorn(l);
+    // The page still has the size of the window it left. Lay the new window
+    // out and wait for a frame of the page, by which the new size has reached
+    // it, before anyone reads positions from it.
+    l.browser.clientWidth;
+    await evalInBrowser(l.browser, "new Promise(requestAnimationFrame)", 1000).catch(() => {});
+    return true;
+  })().finally(() => (l.popping = null)));
 };
 
 const release = (id) => {
@@ -281,15 +423,28 @@ const release = (id) => {
   if (!l) return;
   locks.delete(id);
   clearInterval(l.timer);
-  try {
-    l.canvas.remove();
-    l.frame.remove();
-    const g = winOf(l.browser).gBrowser;
-    if (g.selectedBrowser !== l.browser) wake(l.browser, false);
-  } catch (_) {} // tab or window already gone
+  // A pop-out under way has to land before the tab can go back.
+  Promise.resolve(l.popping)
+    .catch(() => {})
+    .then(() => {
+      strip(l);
+      const win = winOf(l.browser);
+      if (!l.home) {
+        if (win.gBrowser.selectedBrowser !== l.browser) wake(l.browser, false);
+      } else if (!l.home.win.closed) {
+        // Back where it came from; the pop-out closes with its last tab.
+        l.home.win.gBrowser.adoptTab(win.gBrowser.getTabForBrowser(l.browser), { tabIndex: l.home.index });
+      } else {
+        // The window it came from is gone: the pop-out keeps the tab, and
+        // gets its toolbars back so it can be used as a browser.
+        win.windowUtils.removeSheetUsingURIString(POP_SHEET, win.windowUtils.USER_SHEET);
+      }
+    })
+    .catch(() => {}); // tab or window already gone
 };
 
-const expired = (l) => l.until < Date.now() || !l.browser.isConnected;
+// Not while popping: the tab's old browser goes away before the new one is known.
+const expired = (l) => !l.popping && (l.until < Date.now() || !l.browser.isConnected);
 const lockOf = (browser) => {
   const l = locks.get(tabId(browser));
   if (l && expired(l)) release(l.id);
@@ -310,7 +465,11 @@ const paintPip = async (l) => {
   // By l.id: a closed tab's browser no longer reports its id, so looking the
   // lock up through the browser would leak it, thumbnail and all.
   if (expired(l)) return release(l.id);
+  if (l.popping) return;
   const win = winOf(l.browser);
+  // Off screen: nothing in this window gets a frame, selected tab or not.
+  if (win.isFullyOccluded && (await popOut(l))) return;
+  relabel(l); // the page may have moved to another site
   const selected = win.gBrowser.selectedBrowser === l.browser;
   l.canvas.hidden = selected; // the user is looking at the real thing
   // Every tick, not once: switching tabs puts unselected tabs back to sleep.
@@ -334,29 +493,14 @@ const paintPip = async (l) => {
   c.fillRect(0, 0, bmp.width, 16);
   c.fillStyle = "black";
   c.font = "11px sans-serif";
-  c.fillText("agent working here \u2014 click to view", 6, 12);
+  c.fillText(short(l.intent, 52), 6, 12);
 };
 
 const claim = (browser, holder) => {
   checkLock(browser, holder);
   if (lockOf(browser)) return;
-  const win = winOf(browser);
-  const canvas = win.document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
-  canvas.hidden = true;
-  canvas.title = "An agent is working in this tab";
-  canvas.style.cssText =
-    "position:fixed;right:16px;bottom:16px;z-index:2147483647;cursor:pointer;" +
-    "border:2px solid orange;border-radius:6px;box-shadow:0 4px 16px #0008";
-  canvas.addEventListener("click", () => {
-    win.gBrowser.selectedTab = win.gBrowser.getTabForBrowser(browser);
-  });
-  win.document.documentElement.appendChild(canvas);
-  // A layer in the tab's own stack, above the page. An outline on the
-  // container is painted under the page and only showed as a 1px sliver.
-  const frame = win.document.createElementNS("http://www.w3.org/1999/xhtml", "div");
-  frame.style.cssText = "pointer-events:none;border:3px solid orange;z-index:1";
-  browser.parentElement.appendChild(frame);
-  const l = { id: tabId(browser), holder, until: Date.now() + LOCK_TTL_MS, browser, canvas, frame };
+  const l = { id: tabId(browser), holder, until: Date.now() + LOCK_TTL_MS, browser };
+  adorn(l);
   l.timer = setInterval(() => paintPip(l).catch(() => {}), 1000);
   locks.set(l.id, l);
   paintPip(l).catch(() => {});
@@ -507,13 +651,20 @@ const sidebarEval = (code, target, timeoutMs) =>
     timeoutMs
   );
 
-const pageEval = (code, target, timeoutMs) =>
-  evalInBrowser(targetBrowser(target), code, timeoutMs);
+// A tab on its way into a pop-out has no browser to talk to for a moment.
+const landed = (target) => locks.get(target?.tab)?.popping?.catch(() => {});
+
+const pageEval = async (code, target, timeoutMs) => {
+  await landed(target);
+  return evalInBrowser(targetBrowser(target), code, timeoutMs);
+};
 
 // Internal: old frame-scope semantics (see frameScriptFor). Not exposed to
 // snippets.
-const frameEval = (code, target, timeoutMs) =>
-  evalInBrowser(targetBrowser(target), code, timeoutMs, "frame");
+const frameEval = async (code, target, timeoutMs) => {
+  await landed(target);
+  return evalInBrowser(targetBrowser(target), code, timeoutMs, "frame");
+};
 
 // Wait until a tab's document is loaded (and optionally until `selector`
 // exists in it). The common pattern "openTab(); sleep(7000); probe" guesses
@@ -594,6 +745,8 @@ const mkSandbox = (ctx = {}) => {
     // Acting on a tab locks it: that is what keeps it awake (see wake) and
     // keeps other sessions off it.
     if (act) claim(browser, holder);
+    const l = lockOf(browser);
+    if (l && ctx.intent) showIntent(l, ctx.intent);
     return { tab: tabId(browser) };
   };
   s.use = (t) => (ctx.tab = t);
@@ -642,7 +795,7 @@ const mkSandbox = (ctx = {}) => {
   };
   s.pageEval = (code, t, ms) => pageEval(code, T(t), ms);
   s.waitFor = (t, opts) => waitFor(T(t), opts);
-  s.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  s.sleep = sleep;
   s.readable = (t) => readable(T(t));
   s.sidebarBrowser = (id) => findExtensionBrowser(getWin(), id || extensionId());
 
@@ -731,6 +884,14 @@ const mkSandbox = (ctx = {}) => {
   // frame within 300ms. If not, leave it throttled and mark the target slow.
   const A = async (t, act) => {
     const target = T(t, act);
+    // Off screen: into a window of its own first (see popOut), not only on
+    // the lock's next tick.
+    const l = locks.get(target.tab);
+    if (winOf(l.browser).isFullyOccluded) await popOut(l).catch(() => {});
+    // What the user reads on the frame when the call gave no intent: the
+    // action, which jev narrows down to the element (never the text typed).
+    target.note = (text) => ctx.intent || showIntent(l, text);
+    target.note(act);
     const browser = targetBrowser(target);
     wake(browser, true);
     const runs =
@@ -738,11 +899,10 @@ const mkSandbox = (ctx = {}) => {
       "await Promise.race([new Promise(r => requestAnimationFrame(() => r(true))), sleep(300).then(() => false)])";
     let ok = false;
     for (let i = 0; i < 3 && !ok; i++) {
-      if (i) await s.sleep(150); // waking reaches the tab's process a moment later
+      if (i) await sleep(150); // waking reaches the tab's process a moment later
       ok = await pageEval(runs, target, 3000).catch(() => false);
     }
-    const l = lockOf(browser);
-    if (l) l.noWake = !ok;
+    l.noWake = !ok;
     if (!ok) wake(browser, false);
     target.slow = !ok;
     return target;

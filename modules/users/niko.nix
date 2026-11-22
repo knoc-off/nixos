@@ -70,6 +70,14 @@
 
               self.homeModules.lspmux
 
+              self.homeModules.cj
+              {
+                programs.cj = {
+                  enable = true;
+                  datadog = true;
+                };
+              }
+
               self.homeModules.hyprland
               self.homeModules.noctalia
               self.homeModules.stylix
@@ -220,10 +228,6 @@
               upkgs.foliate
               upkgs.readest
 
-              (self.packages.${pkgs.stdenv.hostPlatform.system}.cj.override {
-                datadog = true;
-                linearMcp = true;
-              })
               self.packages.${pkgs.stdenv.hostPlatform.system}.neovim
 
               spotify

@@ -27,10 +27,11 @@
       mpvRefreshRate = pkgs.runCommand "mpv-refresh-rate" { scriptName = "refresh-rate.lua"; } ''
         mkdir -p $out/share/mpv/scripts
         substitute ${./mpv-refresh-rate.lua} $out/share/mpv/scripts/refresh-rate.lua \
-          --replace-fail @hyprctl@ ${lib.getExe' hyprland "hyprctl"}
+          --replace-fail @hyprctl@ ${lib.getExe' hyprland "hyprctl"} \
+          --replace-fail @logger@ ${lib.getExe' pkgs.util-linux "logger"}
       '';
 
-      # Hyprland 0.56 only puts a fullscreen surface's own HDR10 metadata
+      # Hyprland 0.56-0.57 only puts a fullscreen surface's own HDR10 metadata
       # (mastering luminance, MaxCLL/FALL) into the HDMI infoframe when the
       # surface is direct-scanned-out; mpv is composited, so the projector got
       # a placeholder (10000 nits, CLL 0) and tone-mapped for the wrong range.
@@ -39,7 +40,7 @@
       # against upkgs.hyprland; the patch only touches a .cpp, so the ABI and
       # headers they link are unchanged.
       hyprland =
-        assert lib.assertMsg (upkgs.hyprland.version == "0.56.2")
+        assert lib.assertMsg (upkgs.hyprland.version == "0.57.2")
           "hyprland is ${upkgs.hyprland.version}: re-check ./hyprland-hdr-metadata.patch (upstream may have fixed it) and bump this pin";
         upkgs.hyprland.overrideAttrs (old: {
           patches = (old.patches or [ ]) ++ [ ./hyprland-hdr-metadata.patch ];
@@ -76,7 +77,10 @@
       };
     in
     {
-      imports = [ inputs.home-manager.nixosModules.home-manager ];
+      imports = [
+        inputs.home-manager.nixosModules.home-manager
+        ./power.nix
+      ];
 
       programs.hyprland.package = lib.mkForce hyprland;
 
@@ -131,8 +135,6 @@
               self.homeModules.noctalia
               self.homeModules.hyprland-tv
               { wayland.windowManager.hyprland.package = lib.mkForce hyprland; }
-              ./away.nix
-              ./files.nix
               self.homeModules.stylix
 
               self.homeModules.git
@@ -195,31 +197,6 @@
             stylix.targets = {
               kde.enable = true;
               mpv.enable = true;
-            };
-
-            # Couch-navigable file browser (F5 / tv-remote files). Media is
-            # the btrfs subvolume from disks.btrfsLuks.extraSubvolumes in
-            # systems/optiplex.nix; USB drives show up automatically under
-            # /run/media/tv via services.gvfs + devmon.
-            programs.tv-files = {
-              enable = false;
-              places = [
-                {
-                  name = "Media";
-                  path = "/srv/media";
-                  icon = "folder-videos";
-                }
-                {
-                  name = "Home";
-                  path = "/home/${user}";
-                  icon = "user-home";
-                }
-                {
-                  name = "Downloads";
-                  path = "/home/${user}/Downloads";
-                  icon = "folder-download";
-                }
-              ];
             };
 
             home.sessionVariables = {
@@ -437,10 +414,9 @@
 
             # kdeconnect ships a D-Bus activation file with no SystemdService=,
             # so dbus-daemon forks kdeconnectd as its own child, invisible to
-            # systemd: stopping tv-active.target would leave that copy running
-            # and talking to the phone. $XDG_DATA_HOME wins over the profile in
-            # the session bus search path, so this shadows it and routes every
-            # activation through the unit, making PartOf= authoritative.
+            # systemd. $XDG_DATA_HOME wins over the profile in the session bus
+            # search path, so this shadows it and routes every activation
+            # through the unit.
             xdg.dataFile."dbus-1/services/org.kde.kdeconnect.service".text = ''
               [D-BUS Service]
               Name=org.kde.kdeconnect
@@ -448,14 +424,12 @@
               SystemdService=kdeconnect.service
             '';
 
-            # KDE Connect advertises this box to phones even with the projector
-            # off, so it gets torn down when nobody's watching and comes back on
-            # the first input event. GUI apps stay out of tv-active.target --
-            # see the note in the tv-away module for why.
-            tv.away.units = [ "kdeconnect" ];
+            # Media keys follow whichever player was active last, instead of
+            # the first of Jellyfin, mpv and Spotify on the bus.
+            services.playerctld.enable = true;
 
             # A unit rather than a hyprland exec-once so tv-remote has a stable
-            # name to start it by. It is never stopped by the idle policy.
+            # name to start it by.
             systemd.user.services.spotify = {
               Unit = {
                 Description = "Spotify";
@@ -524,10 +498,6 @@
                   "50-launcher" = {
                     name = "Launcher";
                     command = "${tvRemote} launcher";
-                  };
-                  "55-files" = {
-                    name = "Files";
-                    command = "${tvRemote} files";
                   };
                   "60-sleep" = {
                     name = "Sleep Now";

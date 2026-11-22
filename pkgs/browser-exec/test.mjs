@@ -177,10 +177,14 @@ test("compactJson puts arrays of plain values on one line and stays valid JSON",
 });
 
 test("ctxComment survives a URL that would close the comment, and parses back", () => {
-  const c = ctxComment("https://a/*/b", "ses_1");
+  const c = ctxComment("https://a/*/b", "ses_1", " close the */ menu\n");
   assert.equal(c.indexOf("*/"), c.length - 3); // only the terminator
   // The bridge's own parse (runChrome).
-  assert.deepEqual(JSON.parse(/^\/\*bx:(.*?)\*\/\n/.exec(c + "1")[1]), { tab: "https://a/*/b", holder: "ses_1" });
+  assert.deepEqual(JSON.parse(/^\/\*bx:(.*?)\*\/\n/.exec(c + "1")[1]), {
+    tab: "https://a/*/b",
+    holder: "ses_1",
+    intent: "close the */ menu",
+  });
   assert.match(ctxComment("42"), /"tab":42/);
   assert.equal(ctxComment(undefined, undefined), "/*bx:{}*/\n");
 });

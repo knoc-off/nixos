@@ -172,7 +172,7 @@ in
 
                 tx=$(awk "BEGIN { printf \"%d\", $mx + ($mw / $ms) - $ww - 20 }")
                 ty=$(awk "BEGIN { printf \"%d\", $my + ($mh / $ms) - $wh - 20 }")
-                hyprctl dispatch movewindowpixel "exact $tx $ty,class:dragon-drop" \
+                hyprctl dispatch "hl.dsp.window.move({ window = \"class:dragon-drop\", x = $tx, y = $ty, relative = false })" \
                   >/dev/null 2>&1
                 return 0
               }

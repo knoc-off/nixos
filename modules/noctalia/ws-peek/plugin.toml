@@ -1,19 +1,35 @@
 id = "niko/ws-peek"
 name = "Workspace peek"
 version = "1.0.0"
-plugin_api = 11
-description = "Transient strip of the active workspace's windows, laid out like the scrolling columns"
+plugin_api = 42
+description = "Strip of the active workspace's windows, laid out like the scrolling columns, plus a minimap of the monitor's workspaces while scroll-overview is open"
 
 # persistent + keyboard_focus "none": an overlay with no focus grab and no
-# click shield. Opened and closed by workspace-wallpaper-daemon
-# (modules/hyprland/default.nix), which also computes the layout.
+# click shield. Opened (and the map closed) by workspace-wallpaper-daemon
+# (modules/hyprland/default.nix), which also computes the layout; the strip
+# hides itself. One entry per view, since size and position are per entry.
 [[panel]]
 id = "strip"
 entry = "panel.luau"
 width = 480
 height = 140
 placement = "floating"
-position = "bottom_center"
+position = "top_center"
 persistent = true
+dismiss_on_outside_click = false
+keyboard_focus = "none"
+
+# Not persistent: only a regular panel can fit its height to the content
+# (plugin_api >= 42). keyboard_focus "none" still means no click shield and no
+# focus grab, but it takes the single active-panel slot, so it and any other
+# open panel (launcher, control center, ...) replace each other.
+[[panel]]
+id = "map"
+entry = "panel.luau"
+width = 320
+height = "content"
+max_height = 440
+placement = "floating"
+position = "bottom_left"
 dismiss_on_outside_click = false
 keyboard_focus = "none"

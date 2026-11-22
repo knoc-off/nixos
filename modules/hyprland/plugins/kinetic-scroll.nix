@@ -34,6 +34,14 @@ let
     # both are device-support bugs maybe sendupstream
     patches = [ ./patches/kinetic-scroll-device-callbacks.patch ];
 
+    # Hyprland 0.57 moved the window class behind CWindow::metadata(), and
+    # upstream (last commit 2026-07-28) has not followed. Drop once it does.
+    postPatch = ''
+      substituteInPlace kinetic.cpp \
+        --replace-fail 'PWIN->m_class' 'PWIN->metadata().appID()'
+      sed -i '/#include <hyprland\/src\/Compositor.hpp>/a #include <hyprland/src/desktop/view/window/WindowMetadata.hpp>' kinetic.cpp
+    '';
+
     buildInputs = with pkgs; [
       pango
       cairo

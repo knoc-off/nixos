@@ -23,6 +23,13 @@ in
     self.nixosModules.nix-cache
     { services.nixCache.leaf.enable = true; }
 
+    # cj (enabled by users.knoff) uses optiplex's API proxy over the tailnet
+    # instead of starting its own, like the wsl host
+    # (systems/optiplex/services/ai.nix), so it needs no login here.
+    {
+      home-manager.users.${user}.programs.cj.proxyUrl = "https://optiplex.tail.niko.ink/ai-raw/v1";
+    }
+
     self.nixosModules.users.knoff
     self.nixosModules.nix
     self.nixosModules.nh

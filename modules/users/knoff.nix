@@ -83,6 +83,9 @@
 
               self.homeModules.lspmux
 
+              self.homeModules.cj
+              { programs.cj.enable = true; }
+
               self.homeModules.hyprland
               self.homeModules.noctalia
               self.homeModules.stylix
@@ -212,7 +215,6 @@
                 upkgs.notion-app-enhanced
 
                 self.packages.${pkgs.stdenv.hostPlatform.system}.neovim
-                self.packages.${pkgs.stdenv.hostPlatform.system}.cj
 
                 spotify
 

@@ -28,7 +28,7 @@
     };
   };
 
-  home = { lib, config, ... }: {
+  home = { ... }: {
     programs.direnv.enable = true;
     programs.fish = {
       enable = true;
@@ -46,12 +46,6 @@
 
         # `!!` abbr below: expands in place to the previous command.
         last_history_item = "echo $history[1]";
-
-        # Throwaway cj session in a fresh temp dir; argv tags the dir name.
-        # Only defined for users who actually install cj.
-        joc = lib.mkIf (lib.any (p: lib.getName p == "cj") config.home.packages) ''
-          cj (mktemp -d --suffix "-$argv")
-        '';
 
         backg = ''
           eval "$argv &>/dev/null 2>&1 & disown"

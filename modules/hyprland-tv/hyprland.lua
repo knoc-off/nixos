@@ -143,18 +143,19 @@ do
 end
 
 -- App pinning. Only apps actually installed on this host; add more as needed.
--- Spotify is `silent` because tv-away starts it as a session unit at login and
--- again on resume -- without it, the box would yank you to workspace 2 whenever
--- Spotify comes back.
+-- Spotify is `silent` because it starts as a session unit at login -- without
+-- it, the box would yank you to workspace 2 every time the stack comes up.
 -- window_rule uses RE2 FullMatch (whole-string, case-sensitive), and Spotify
 -- runs under XWayland with WM_CLASS "Spotify" (capital S) rather than a native
 -- app_id -- unlike everything else here, so it needs the explicit case-fold.
 hl.window_rule({ match = { class = "firefox" }, workspace = "1" })
 hl.window_rule({ match = { class = "(?i)spotify" }, workspace = "2 silent" })
+hl.window_rule({ match = { class = "org.jellyfin.JellyfinDesktop" }, workspace = "3" })
 
 -- sway-audio-idle-inhibit already covers audible playback; this covers a paused
--- or silent fullscreen video so the panel doesn't blank mid-movie.
-hl.window_rule({ match = { class = "mpv|firefox" }, idle_inhibit = "fullscreen" })
+-- or silent fullscreen video so the idle timeout doesn't end the session
+-- mid-movie.
+hl.window_rule({ match = { class = "mpv|firefox|org.jellyfin.JellyfinDesktop" }, idle_inhibit = "fullscreen" })
 
 -- Keybinds
 hl.bind(mainMod .. " + w", hl.dsp.window.close())
@@ -166,21 +167,23 @@ hl.bind(mainMod .. " + SHIFT + L", hl.dsp.exec_cmd(env.noctalia .. " ipc call lo
 -- output is on (off -> on re-syncs it). Locked so it fires even while displays
 -- are off / session idle. Deferred via oneshot timers: binding DPMS directly
 -- can cause undefined behavior, so dispatch it just after the handler returns.
-hl.bind(mainMod .. " + SHIFT + D", function()
+local function resync()
 	hl.timer(function()
 		hl.dispatch(hl.dsp.dpms({ action = "disable" }))
 	end, { timeout = 100, type = "oneshot" })
 	hl.timer(function()
 		hl.dispatch(hl.dsp.dpms({ action = "enable" }))
 	end, { timeout = 2100, type = "oneshot" })
-end, { locked = true })
+end
+hl.bind(mainMod .. " + SHIFT + D", resync, { locked = true })
 
 -- Navigation: left/right moves along the tape, up/down changes workspace. This
 -- matches scroll-overview's vertical layout, so the mental model is identical
--- whether or not the overview is open.
+-- whether or not the overview is open. SUPER+up is missing on purpose: the
+-- K400's F7 sends exactly that chord and is the re-sync key (see below), so
+-- "workspace up" is SUPER+k only.
 hl.bind(mainMod .. " + left", hl.dsp.focus({ direction = "l" }))
 hl.bind(mainMod .. " + right", hl.dsp.focus({ direction = "r" }))
-hl.bind(mainMod .. " + up", hl.dsp.focus({ workspace = "e-1" }))
 hl.bind(mainMod .. " + down", hl.dsp.focus({ workspace = "e+1" }))
 
 hl.bind(mainMod .. " + h", hl.dsp.focus({ direction = "l" }))
@@ -188,22 +191,35 @@ hl.bind(mainMod .. " + l", hl.dsp.focus({ direction = "r" }))
 hl.bind(mainMod .. " + k", hl.dsp.focus({ workspace = "e-1" }))
 hl.bind(mainMod .. " + j", hl.dsp.focus({ workspace = "e+1" }))
 
--- Remote mode: bare F1-F4 jump straight to the pinned workspaces, and Menu
--- toggles the overview. Inside the overview the plugin consumes bare arrows and
--- Return itself (and only while it's open), so no submap is needed here.
+-- Remote mode: bare F1-F4 (Fn held on the K400) jump straight to the pinned
+-- workspaces.
 for i = 1, 4 do
 	hl.bind("F" .. i, hl.dsp.focus({ workspace = i }))
 end
 
-hl.bind("Menu", function()
+-- The K400's top row without Fn. It sends media keysyms and fixed chords, not
+-- F-keys, so these are bound to what the keyboard actually emits:
+--   F1 XF86Back      left to the app (browser back)
+--   F2 XF86HomePage  whatever is playing audio, else Jellyfin
+--   F3 ALT+Tab       overview. The plugin consumes bare arrows and Return
+--                    itself while it's open, so no submap is needed here.
+--   F4 Menu          launcher
+--   F5 XF86Search    launcher
+--   F6 SUPER+d       unbound
+--   F7 SUPER+up      re-sync the projector
+--   F8 SUPER+p       unbound
+--   F9 XF86Tools     whatever is playing audio, else Spotify
+--   F10-F12          media keys, below
+--   Ins              KEY_SLEEP: toggles the whole stack, handled outside the
+--                    session by actkbd (modules/users/tv/power.nix)
+hl.bind("XF86HomePage", hl.dsp.exec_cmd(env.tv_remote .. " playing jellyfin"))
+hl.bind("XF86Tools", hl.dsp.exec_cmd(env.tv_remote .. " playing spotify"))
+hl.bind("ALT + Tab", function()
 	hl.plugin.scrolloverview.overview("toggle all")
 end)
-
--- Couch file browser: a layer-shell overlay (see pkgs/tv-files), toggled via
--- Quickshell's own IPC rather than hl.exec_cmd every press -- the shell stays
--- resident so this is instant, no cold start.
-hl.bind("F5", hl.dsp.exec_cmd(env.qs .. " -c tv-files ipc call browser toggle"))
-hl.bind(mainMod .. " + F5", hl.dsp.exec_cmd(env.qs .. " -c tv-files ipc call browser toggle"))
+hl.bind("Menu", hl.dsp.exec_cmd(env.tv_remote .. " launcher"))
+hl.bind("XF86Search", hl.dsp.exec_cmd(env.tv_remote .. " launcher"))
+hl.bind(mainMod .. " + up", resync, { locked = true })
 
 -- Workspaces
 for i = 1, 9 do

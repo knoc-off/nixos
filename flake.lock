@@ -561,17 +561,14 @@
         "nixpkgs-tools": "nixpkgs-tools"
       },
       "locked": {
-        "lastModified": 1794054557,
-        "narHash": "sha256-dt0bhds+eDPlHIyzaC3/oB8NVpkT594oxgBMT8VWBhw=",
-        "owner": "knoc-off",
-        "repo": "minecraft-modpack",
-        "rev": "b542adf65f33988be393b2eab1f53822b8a3e922",
-        "type": "github"
+        "lastModified": 1795105613,
+        "narHash": "sha256-dl/hFZK/dP+f2Fo8EvdaaMAMXLO2mJY/G5qE0Rxlja4=",
+        "path": "/home/knoff/workspaces/minecraft",
+        "type": "path"
       },
       "original": {
-        "owner": "knoc-off",
-        "repo": "minecraft-modpack",
-        "type": "github"
+        "path": "/home/knoff/workspaces/minecraft",
+        "type": "path"
       }
     },
     "mkdocs-catppuccin": {
@@ -877,11 +874,11 @@
     },
     "nixpkgs-unstable": {
       "locked": {
-        "lastModified": 1792773339,
-        "narHash": "sha256-rZLrzrC6i+jnTAlvPZHogKDulY7WWDEv9hJeHieO7Zw=",
+        "lastModified": 1794890597,
+        "narHash": "sha256-lME2lHoDHAaSHP3/okgiVoJ0icVEvsQH8LeU3We7tcc=",
         "owner": "nixos",
         "repo": "nixpkgs",
-        "rev": "3ec636362e1816bc2f0888fa0fa2c69f1bc9e504",
+        "rev": "04906337b6d53e8bb0eaf0470ae9f070a4d4eb55",
         "type": "github"
       },
       "original": {
@@ -1061,16 +1058,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1787858564,
-        "narHash": "sha256-WijEuINvjcXMO/e/zMqwG1lyGiWNosnVt1QY+ko0Rw8=",
+        "lastModified": 1794447720,
+        "narHash": "sha256-JFT5v+NFN6j/5nDZ5oKizflUsGJNMvwCOdt+4zZ0IX8=",
         "owner": "noctalia-dev",
         "repo": "noctalia",
-        "rev": "74e6c2790dd8f39bf496e90e479a9ae370846eed",
+        "rev": "c2573248a89470383e41b8e1ac432424691cbc1f",
         "type": "github"
       },
       "original": {
         "owner": "noctalia-dev",
-        "ref": "v5.0.0-beta.10",
+        "ref": "v5.5.0",
         "repo": "noctalia",
         "type": "github"
       }
@@ -1199,11 +1196,11 @@
         "ponytail": "ponytail"
       },
       "locked": {
-        "lastModified": 1794852000,
-        "narHash": "sha256-cBqzfQu629fEP17QaMdk+Ukh9TkVBwUbsBKECftS3fU=",
+        "lastModified": 1795217681,
+        "narHash": "sha256-k63ZZMNS2WLg7ChP2inJ2vXoRAeaQgkUytywZaEiMvw=",
         "ref": "refs/heads/main",
-        "rev": "b2da4c0165818f10d0efe3369f8433ec1da93d84",
-        "revCount": 69,
+        "rev": "1b0a8415e8d9397d72f77f168fd23d532d983118",
+        "revCount": 71,
         "type": "git",
         "url": "ssh://git@github.com/knoc-off/private-inputs"
       },

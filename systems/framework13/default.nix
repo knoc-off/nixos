@@ -64,6 +64,60 @@ in
     {
       # services.ivpn.enable = true;
       services.mullvad-vpn.enable = true;
+
+      # Keep the tailnet usable while Mullvad is connected. Mullvad's policy
+      # routing sits ahead of tailscale's (ip rule 5209 vs 5270) and its
+      # firewall drops whatever is not in its tunnel, so 100.64.0.0/10 and
+      # MagicDNS (100.100.100.100) are black-holed. These are Mullvad's own
+      # split-tunnel marks: the conntrack mark passes its firewall, the packet
+      # mark skips its routing table.
+      # https://mullvad.net/help/split-tunneling-with-linux-advanced
+      #
+      # A oneshot rather than networking.nftables.tables: that option moves
+      # the whole firewall to the nftables backend.
+      systemd.services.mullvad-tailnet = {
+        description = "Exclude tailnet traffic from the Mullvad tunnel";
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${pkgs.nftables}/bin/nft -f ${pkgs.writeText "mullvad-tailnet.nft" ''
+            table inet mullvad-tailnet
+            delete table inet mullvad-tailnet
+            table inet mullvad-tailnet {
+              # Priority -50 is deliberate. After mangle (-150): tailscale's
+              # CONNMARK --save-mark there would copy our packet mark into
+              # the conntrack mark, which Mullvad then no longer recognises.
+              # Before filter (0): Mullvad's chain there rejects port 53 and
+              # everything off-tunnel unless the conntrack mark is already set.
+              chain output {
+                type route hook output priority -50; policy accept;
+                ip daddr 100.64.0.0/10 ct mark set 0x00000f41 meta mark set 0x6d6f6c65
+                ip6 daddr fd7a:115c:a1e0::/48 ct mark set 0x00000f41 meta mark set 0x6d6f6c65
+              }
+              # Connections that tailnet peers open to this machine.
+              chain input {
+                type filter hook input priority -100; policy accept;
+                iifname "tailscale0" ct mark set 0x00000f41
+              }
+            }
+          ''}";
+          ExecStop = "${pkgs.nftables}/bin/nft delete table inet mullvad-tailnet";
+        };
+      };
+
+      # Replies from the tailnet arrive on tailscale0, but with Mullvad up the
+      # reverse route for their source is Mullvad's unless the packet carries
+      # Mullvad's mark. Mullvad restores that mark on replies; tailscale's
+      # CONNMARK --restore-mark (mangle/PREROUTING, masks 0xff0000) then
+      # overwrites one byte of it, and the strict check drops the packet.
+      networking.firewall.checkReversePath = "loose";
+
+      # tailscaled finds its control server and DERP relay by this name, and
+      # niko.ink is routed to MagicDNS, whose upstream lookups (1.1.1.1:53)
+      # Mullvad rejects as a DNS leak. Without the entry the node drops off
+      # the tailnet as soon as Mullvad connects.
+      networking.hosts.${self.lib.publicIp.oink} = [ "headscale.niko.ink" ];
     }
 
     self.nixosModules.lspmux

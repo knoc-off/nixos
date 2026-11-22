@@ -327,6 +327,22 @@
               '';
 
           # Daemon script: listens for Hyprland workspace changes, sets wallpaper + colors per-monitor
+          # hyprctl clients -> the ws-peek payload (format: modules/noctalia/ws-peek/panel.luau).
+          # Tiled windows sharing an x are one scrolling column; floating
+          # windows get a column each, after the tiled ones. Outputs nothing
+          # when there is no window to show.
+          wsPeekLayout = pkgs.writeText "ws-peek-layout.jq" ''
+            def cols:
+              (map(select(.floating | not)) | group_by(.at[0]) | map(sort_by(.at[1])))
+              + (map(select(.floating)) | sort_by(.at[0]) | map([.]))
+              | map(map({ addr: .address, class, focused: (.focusHistoryID == 0), floating }));
+            [ .[] | select(.mapped and (.hidden | not) and .workspace.id > 0)
+                  | select(if $mode == "map" then .monitor == $mon else .workspace.id == $ws end) ]
+            | group_by(.workspace.id)
+            | map({ id: .[0].workspace.id, active: (.[0].workspace.id == $ws), cols: cols })
+            | if length == 0 then empty else { mode: $mode, ws: . } end
+          '';
+
           workspaceWallpaperDaemon = pkgs.writeShellScript "workspace-wallpaper-daemon" ''
             set -euo pipefail
 
@@ -366,7 +382,7 @@
             # Sync all monitors on startup
             sync_all() {
               local focused_ws=""
-              ${pkgs.hyprland}/bin/hyprctl monitors -j | ${pkgs.jq}/bin/jq -r '.[] | "\(.name) \(.activeWorkspace.id) \(.focused)"' | while read -r mon ws focused; do
+              ${upkgs.hyprland}/bin/hyprctl monitors -j | ${pkgs.jq}/bin/jq -r '.[] | "\(.name) \(.activeWorkspace.id) \(.focused)"' | while read -r mon ws focused; do
                 update_monitor "$mon" "$ws"
                 if [ "$focused" = "true" ]; then
                   update_colors "$ws"
@@ -374,44 +390,35 @@
               done
             }
 
-            # ws-peek (modules/noctalia/ws-peek): show the active workspace's
-            # windows for a moment. The layout string is columns joined by "|",
-            # stacks by "/", "*" = focused, "~" = floating; tiled windows
-            # sharing an x are one scrolling column.
-            PEEK="niko/ws-peek:strip"
-            peek_pid=""
+            # ws-peek (modules/noctalia/ws-peek): the strip shows the active
+            # workspace's windows for a moment (the plugin hides it); while
+            # scroll-overview is open (its "scrolloverview" submap is active)
+            # the map shows every workspace on the focused monitor instead.
+            STRIP="niko/ws-peek:strip"
+            MAP="niko/ws-peek:map"
+            map_open=0
             peek_mon=""
             peek() {
-              local ws mon layout
-              read -r ws mon < <(${pkgs.hyprland}/bin/hyprctl -j activeworkspace | ${pkgs.jq}/bin/jq -r '"\(.id) \(.monitor)"') || return 0
+              local ws mon monid mode panel payload
+              read -r ws mon monid < <(${upkgs.hyprland}/bin/hyprctl -j activeworkspace | ${pkgs.jq}/bin/jq -r '"\(.id) \(.monitor) \(.monitorID)"') || return 0
+              if [ "$map_open" = 1 ]; then mode=map panel=$MAP; else mode=strip panel=$STRIP; fi
               # An open panel stays on the output it opened on; close it so
               # the open below lands on the monitor that now has focus.
               if [ "$mon" != "$peek_mon" ]; then
-                "$NOCTALIA" msg panel-close "$PEEK" >/dev/null 2>&1 || true
+                "$NOCTALIA" msg panel-close "$STRIP" >/dev/null 2>&1 || true
+                "$NOCTALIA" msg panel-close "$MAP" >/dev/null 2>&1 || true
                 peek_mon=$mon
               fi
-              layout=$(${pkgs.hyprland}/bin/hyprctl -j clients | ${pkgs.jq}/bin/jq -r --argjson ws "$ws" '
-                [ .[] | select(.workspace.id == $ws and .mapped and (.hidden | not)) ]
-                | (map(select(.floating | not)) | group_by(.at[0]) | map(sort_by(.at[1])))
-                  + (map(select(.floating)) | sort_by(.at[0]) | map([.]))
-                | map(map(
-                    (if .focusHistoryID == 0 then "*" else "" end)
-                    + (if .floating then "~" else "" end)
-                    + (.class | gsub("[\\s|/*~]"; "_"))
-                  ) | join("/"))
-                | join("|")') || return 0
-              # Restart the hide timer: the strip goes 2.5s after the last event.
-              if [ -n "$peek_pid" ]; then kill "$peek_pid" 2>/dev/null || true; fi
-              if [ -z "$layout" ]; then
-                "$NOCTALIA" msg panel-close "$PEEK" >/dev/null 2>&1 || true
+              payload=$(${upkgs.hyprland}/bin/hyprctl -j clients | ${pkgs.jq}/bin/jq -c -f ${wsPeekLayout} \
+                --arg mode "$mode" --argjson ws "$ws" --argjson mon "$monid") || return 0
+              if [ -z "$payload" ]; then
+                "$NOCTALIA" msg panel-close "$panel" >/dev/null 2>&1 || true
                 return 0
               fi
               # panel-open is a no-op on an already-open panel, so also push the
-              # layout over plugin IPC (which in turn fails before the first open).
-              "$NOCTALIA" msg panel-open "$PEEK" "$layout" >/dev/null 2>&1 || true
-              "$NOCTALIA" msg plugin "$PEEK" all show "$layout" >/dev/null 2>&1 || true
-              ( sleep 2.5; "$NOCTALIA" msg panel-close "$PEEK" >/dev/null 2>&1 ) &
-              peek_pid=$!
+              # payload over plugin IPC (which in turn fails before the first open).
+              "$NOCTALIA" msg panel-open "$panel" "$payload" >/dev/null 2>&1 || true
+              "$NOCTALIA" msg plugin "$panel" all show "$payload" >/dev/null 2>&1 || true
             }
 
             # Wait for noctalia to be ready
@@ -432,7 +439,7 @@
                   peek
                   ws_id="''${line#workspacev2>>}"
                   ws_id="''${ws_id%%,*}"
-                  focused_mon=$(${pkgs.hyprland}/bin/hyprctl monitors -j | ${pkgs.jq}/bin/jq -r '.[] | select(.focused) | .name')
+                  focused_mon=$(${upkgs.hyprland}/bin/hyprctl monitors -j | ${pkgs.jq}/bin/jq -r '.[] | select(.focused) | .name')
                   if [ -n "$focused_mon" ] && [ "$ws_id" -gt 0 ] 2>/dev/null; then
                     update_monitor "$focused_mon" "$ws_id"
                     update_colors "$ws_id"
@@ -463,6 +470,23 @@
                   # The set of windows changed. Reordering columns emits no
                   # socket2 event, so that case is not covered.
                   peek
+                  ;;
+                activewindowv2\>\>*)
+                  # Keeps the map's focus highlight on the overview selection;
+                  # the strip only reacts to the events above.
+                  if [ "$map_open" = 1 ]; then peek; fi
+                  ;;
+                submap\>\>scrolloverview)
+                  # scroll-overview opened (modules/hyprland/plugins/scroll-overview.nix)
+                  map_open=1
+                  "$NOCTALIA" msg panel-close "$STRIP" >/dev/null 2>&1 || true
+                  peek
+                  ;;
+                submap\>\>*)
+                  if [ "$map_open" = 1 ]; then
+                    map_open=0
+                    "$NOCTALIA" msg panel-close "$MAP" >/dev/null 2>&1 || true
+                  fi
                   ;;
                 monitoraddedv2\>\>*)
                   # New monitor connected - sync all

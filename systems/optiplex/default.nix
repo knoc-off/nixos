@@ -559,24 +559,7 @@ in
     }
 
     {
-      security.sudo.extraRules = [
-        {
-          users = [ "tv" ];
-          commands = [
-            {
-              command = "ALL";
-              options = [
-                "NOPASSWD"
-                "SETENV"
-              ];
-            }
-          ];
-        }
-      ];
-    }
-
-    {
-      # Idle policy (screen off, no lock/suspend) lives in the tv-away module.
+      # Idle and power policy live in modules/users/tv/power.nix.
       home-manager.users.${user} = {
         systemd.user.services.sway-audio-idle-inhibit = {
           Unit = {
@@ -624,8 +607,9 @@ in
 
       users.users.${user} = {
         isNormalUser = true;
+        # No wheel and no sudo: greetd logs this account in on the living-room
+        # screen by itself. Administer the box as root over ssh.
         extraGroups = [
-          "wheel"
           "render"
           "seat"
           "video"
