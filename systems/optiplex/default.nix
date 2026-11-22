@@ -19,6 +19,8 @@ in
     inputs.private.nixosModules.compat-proxy
     { services.compat-proxy.oauthTokenSopsFile = ../../modules/shared-secrets.yaml; }
     ./services/ai.nix
+    inputs.private.nixosModules.sieve
+    ./services/sieve.nix
     ./services/usenet.nix
 
     self.nixosModules.sops

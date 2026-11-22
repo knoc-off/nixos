@@ -561,14 +561,17 @@
         "nixpkgs-tools": "nixpkgs-tools"
       },
       "locked": {
-        "lastModified": 1795105613,
-        "narHash": "sha256-dl/hFZK/dP+f2Fo8EvdaaMAMXLO2mJY/G5qE0Rxlja4=",
-        "path": "/home/knoff/workspaces/minecraft",
-        "type": "path"
+        "lastModified": 1795351229,
+        "narHash": "sha256-ifzAWvbKnIO1wM1GvkV6oQ3JgMfLqR2iyRN3dNWTaQM=",
+        "owner": "knoc-off",
+        "repo": "minecraft-modpack",
+        "rev": "c1016d19c14ff709a0efa6af22f0566ecc1e91dd",
+        "type": "github"
       },
       "original": {
-        "path": "/home/knoff/workspaces/minecraft",
-        "type": "path"
+        "owner": "knoc-off",
+        "repo": "minecraft-modpack",
+        "type": "github"
       }
     },
     "mkdocs-catppuccin": {
@@ -1196,11 +1199,11 @@
         "ponytail": "ponytail"
       },
       "locked": {
-        "lastModified": 1795217681,
-        "narHash": "sha256-k63ZZMNS2WLg7ChP2inJ2vXoRAeaQgkUytywZaEiMvw=",
+        "lastModified": 1795352758,
+        "narHash": "sha256-4ALNKfybVQ6fDt5DcyinfVJcYClnFYBf0v/ZIJxAwhc=",
         "ref": "refs/heads/main",
-        "rev": "1b0a8415e8d9397d72f77f168fd23d532d983118",
-        "revCount": 71,
+        "rev": "013c6ba06a313625b58528c97a0df3c8e1ac76e9",
+        "revCount": 125,
         "type": "git",
         "url": "ssh://git@github.com/knoc-off/private-inputs"
       },

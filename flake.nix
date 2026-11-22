@@ -298,8 +298,8 @@
     };
 
     minecraft-modpack = {
-      # url = "github:knoc-off/minecraft-modpack";
-      url = "path:/home/knoff/workspaces/minecraft";
+      url = "github:knoc-off/minecraft-modpack";
+      # url = "path:/home/knoff/workspaces/minecraft";
 
       inputs.nixpkgs.follows = "nixpkgs-unstable";
       inputs.nix-minecraft.follows = "nix-minecraft";
