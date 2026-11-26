@@ -367,13 +367,23 @@ pub fn vocabulary(notes: &HashMap<String, Entry>) -> Vocabulary {
 /// candidates: the LSP client re-scores every item itself (`filterText`
 /// carries the same path, compacted the same way), so this does not need to
 /// be a real fuzzy matcher -- just complete and not too eager to exclude.
-pub fn search(notes: &HashMap<String, Entry>, query: &str, limit: usize) -> Vec<Listed> {
+///
+/// `skip_calendar` leaves out Trilium's own journal notes (see
+/// `is_calendar`), for the link menu: a vault grows one per day, and a day
+/// is linked by saying which day (`[[tomorrow`), not by searching for it.
+pub fn search(
+    notes: &HashMap<String, Entry>,
+    query: &str,
+    limit: usize,
+    skip_calendar: bool,
+) -> Vec<Listed> {
     let query = compact(query);
     if query.is_empty() {
         return Vec::new();
     }
     let mut scored: Vec<(u8, usize, Listed)> = list(notes)
         .into_iter()
+        .filter(|listed| !(skip_calendar && is_calendar(&notes[&listed.note_id])))
         .filter_map(|listed| {
             let rank = rank(&listed, &query)?;
             let depth = listed.path.len();
@@ -389,6 +399,24 @@ pub fn search(notes: &HashMap<String, Entry>, query: &str, limit: usize) -> Vec<
     });
     scored.truncate(limit);
     scored.into_iter().map(|(_, _, listed)| listed).collect()
+}
+
+/// Whether Trilium made this note as part of its journal: the calendar root
+/// or a year, quarter, month, week or day under it (the labels come from
+/// Trilium's `date_notes.ts`). Notes filed *under* a day are ordinary notes.
+fn is_calendar(entry: &Entry) -> bool {
+    const LABELS: [&str; 6] = [
+        "calendarRoot",
+        "yearNote",
+        "quarterNote",
+        "monthNote",
+        "weekNote",
+        "dateNote",
+    ];
+    entry
+        .attributes
+        .iter()
+        .any(|a| a.is_label() && LABELS.contains(&a.name.as_str()))
 }
 
 /// `text`, lowercased with everything that is not a letter or digit dropped
@@ -558,11 +586,12 @@ impl Index {
         list(&self.notes.read().expect("index lock poisoned"))
     }
 
-    pub fn search(&self, query: &str, limit: usize) -> Vec<Listed> {
+    pub fn search(&self, query: &str, limit: usize, skip_calendar: bool) -> Vec<Listed> {
         search(
             &self.notes.read().expect("index lock poisoned"),
             query,
             limit,
+            skip_calendar,
         )
     }
 
@@ -980,13 +1009,13 @@ mod tests {
 
     #[test]
     fn search_ranks_a_title_match_ahead_of_a_path_only_match() {
-        let results = search(&tree(), "proj", 10);
+        let results = search(&tree(), "proj", 10, false);
         assert_eq!(results[0].note_id, "projects");
     }
 
     #[test]
     fn search_finds_a_note_only_by_its_ancestor_path() {
-        let results = search(&tree(), "work", 10);
+        let results = search(&tree(), "work", 10, false);
         let ids: Vec<&str> = results.iter().map(|l| l.note_id.as_str()).collect();
         // "work" itself titles-matches; "projects" and "alpha" match only
         // through their ancestor path.
@@ -997,17 +1026,42 @@ mod tests {
 
     #[test]
     fn search_is_case_insensitive() {
-        assert_eq!(search(&tree(), "ALPHA", 10).len(), 1);
+        assert_eq!(search(&tree(), "ALPHA", 10, false).len(), 1);
     }
 
     #[test]
     fn search_returns_nothing_for_an_empty_query() {
-        assert!(search(&tree(), "", 10).is_empty());
+        assert!(search(&tree(), "", 10, false).is_empty());
+    }
+
+    #[test]
+    fn search_can_skip_journal_notes_but_keeps_notes_filed_under_them() {
+        let mut notes = HashMap::new();
+        notes.insert(
+            "day".to_string(),
+            entry_with_attrs(
+                "26 - Thursday",
+                &["root"],
+                vec![attr("label", "dateNote", "2026-11-26")],
+            ),
+        );
+        notes.insert("idea".to_string(), entry("Thursday idea", &["day"]));
+
+        let ids = |skip| -> Vec<String> {
+            let mut ids: Vec<String> = search(&notes, "thursday", 10, skip)
+                .into_iter()
+                .map(|l| l.note_id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(false), ["day", "idea"]);
+        assert_eq!(ids(true), ["idea"]);
     }
 
     #[test]
     fn search_respects_the_limit() {
-        assert_eq!(search(&tree(), "a", 1).len(), 1);
+        assert_eq!(search(&tree(), "a", 1, false).len(), 1);
     }
 
     /// Waystone > People > {Alice Smith, John Doe}, Waystone > Places >
@@ -1027,7 +1081,7 @@ mod tests {
 
     #[test]
     fn search_matches_a_path_typed_without_separators() {
-        let results = search(&waystone(), "waystonepeople", 10);
+        let results = search(&waystone(), "waystonepeople", 10, false);
         let ids: Vec<&str> = results.iter().map(|l| l.note_id.as_str()).collect();
         assert!(ids.contains(&"alice"));
         assert!(ids.contains(&"john"));
@@ -1036,36 +1090,36 @@ mod tests {
 
     #[test]
     fn search_matches_abbreviated_path_segments() {
-        let results = search(&waystone(), "waypeoplejohn", 10);
+        let results = search(&waystone(), "waypeoplejohn", 10, false);
         let ids: Vec<&str> = results.iter().map(|l| l.note_id.as_str()).collect();
         assert_eq!(ids, vec!["john"]);
     }
 
     #[test]
     fn search_matches_a_word_inside_a_multi_word_title() {
-        let results = search(&waystone(), "smith", 10);
+        let results = search(&waystone(), "smith", 10, false);
         let ids: Vec<&str> = results.iter().map(|l| l.note_id.as_str()).collect();
         assert_eq!(ids, vec!["alice"]);
     }
 
     #[test]
     fn search_treats_a_dash_as_an_optional_separator() {
-        let dashed = search(&waystone(), "waystone-people", 10);
+        let dashed = search(&waystone(), "waystone-people", 10, false);
         let with_dash: Vec<&str> = dashed.iter().map(|l| l.note_id.as_str()).collect();
-        let plain = search(&waystone(), "waystonepeople", 10);
+        let plain = search(&waystone(), "waystonepeople", 10, false);
         let without: Vec<&str> = plain.iter().map(|l| l.note_id.as_str()).collect();
         assert_eq!(with_dash, without);
     }
 
     #[test]
     fn search_ranks_a_folder_above_its_children() {
-        let results = search(&waystone(), "waystonepeople", 10);
+        let results = search(&waystone(), "waystonepeople", 10, false);
         assert_eq!(results[0].note_id, "people");
     }
 
     #[test]
     fn search_ranks_shallower_notes_first() {
-        let results = search(&waystone(), "waystone", 10);
+        let results = search(&waystone(), "waystone", 10, false);
         let position = |id: &str| results.iter().position(|l| l.note_id == id).unwrap();
         assert!(position("people") < position("alice"));
         assert!(position("places") < position("peoria"));
@@ -1077,7 +1131,7 @@ mod tests {
         // "Peoria"/"Places", but neither note is actually about Alice --
         // a path-prefix match needs each chunk contiguous in some word, not
         // just present somewhere in the note's path.
-        let results = search(&waystone(), "alice", 10);
+        let results = search(&waystone(), "alice", 10, false);
         let ids: Vec<&str> = results.iter().map(|l| l.note_id.as_str()).collect();
         assert_eq!(ids, vec!["alice"]);
     }

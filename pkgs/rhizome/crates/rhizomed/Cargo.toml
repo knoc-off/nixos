@@ -10,7 +10,9 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
 clap.workspace = true
+fuzzydate.workspace = true
 marked-yaml.workspace = true
 rhizome-core.workspace = true
 rhizome-etapi.workspace = true

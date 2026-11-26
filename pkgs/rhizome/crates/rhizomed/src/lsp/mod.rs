@@ -35,8 +35,9 @@ const SEVERITY_HINT: u8 = 4;
 /// fetching it.
 const CONSISTENT_READ_ATTEMPTS: usize = 3;
 
-/// Keywords `@` completion offers. Resolution (and day-note creation) happens
-/// client-side, on accept -- see the `command` on each completion item.
+/// Dates a bare `@` offers before anything is typed. Any other phrase
+/// `text::natural_date` understands works too; these are just the ones worth
+/// listing. See `date_item`.
 const DATE_KEYWORDS: &[&str] = &["today", "yesterday", "tomorrow"];
 
 pub fn serve(client: Client) -> Result<()> {
@@ -303,6 +304,7 @@ impl Server {
             "uri": uri,
             "noteId": note_id,
             "title": note.title,
+            "path": self.path_of(&note_id),
             "blobId": note.blob_id,
             "buffer": text,
             "noteType": note.note_type,
@@ -447,7 +449,7 @@ impl Server {
         // likely raw Trilium search syntax (`#label=x`, a content phrase,
         // ...) than a note title or path.
         if !self.index.is_empty() {
-            let listed = self.index.search(query, limit as usize);
+            let listed = self.index.search(query, limit as usize, false);
             if !listed.is_empty() {
                 return Ok(Value::Array(
                     listed.iter().map(listed_summary).collect::<Vec<_>>(),
@@ -650,7 +652,20 @@ impl Server {
             .client
             .create_note(parent_note_id, title, note_type, "")?;
         self.index.upsert(&created.note);
-        Ok(json!({ "noteId": created.note.note_id, "title": created.note.title }))
+        Ok(json!({
+            "noteId": created.note.note_id,
+            "title": created.note.title,
+            "path": self.path_of(&created.note.note_id),
+        }))
+    }
+
+    /// Titles of `note_id`'s ancestors, root excluded, so the client can show
+    /// where a note lives. Empty for a top-level note or a cold index.
+    fn path_of(&self, note_id: &str) -> Vec<String> {
+        self.index
+            .listed(note_id)
+            .map(|listed| listed.path)
+            .unwrap_or_default()
     }
 
     // Tree mutation
@@ -1154,120 +1169,60 @@ impl Server {
             params["position"]["character"].as_u64().unwrap_or(0) as u32,
         );
 
+        let now = chrono::Local::now().naive_local();
+        let note_id = document.note_id.clone();
+
+        // `@name` is a mention: the menu `[[name` gives, plus the date
+        // keywords so a bare `@` has something to show.
         if let Some((open, typed)) = text::at_prefix(&text, offset) {
-            let start = index.position(&text, open);
-            let end = index.position(&text, offset);
-            let items: Vec<Value> = DATE_KEYWORDS
+            let range = range(index.position(&text, open), index.position(&text, offset));
+            let mut items: Vec<Value> = DATE_KEYWORDS
                 .iter()
-                .filter(|k| k.starts_with(typed))
-                .map(|keyword| {
-                    json!({
-                        "label": format!("@{keyword}"),
-                        "kind": 15,
-                        "detail": "Trilium date note",
-                        // The edit only removes the typed text; the client-side
-                        // `command` (registered in Lua, run after the edit
-                        // lands) does the actual lookup-or-create and inserts
-                        // the real link. Nothing is created just by browsing
-                        // the completion menu -- the calendar endpoint creates
-                        // the day note as a side effect, so that has to wait
-                        // until the item is actually chosen.
-                        "textEdit": {
-                            "range": range(start, end),
-                            "newText": "",
-                        },
-                        "command": {
-                            "title": "insert date note link",
-                            "command": "rhizome.dateLink",
-                            "arguments": [{ "keyword": keyword }],
-                        },
-                    })
-                })
+                // A keyword typed out in full is the date item `link_items` adds.
+                .filter(|k| k.starts_with(typed) && **k != typed)
+                .filter_map(|k| Some(date_item(k, text::natural_date(k, now)?, &range)))
                 .collect();
-            return Ok(json!({ "isIncomplete": false, "items": items }));
+            if !typed.is_empty() {
+                let notes = self.link_candidates(typed);
+                items.extend(link_items(typed, &notes, &range, &note_id, now));
+            }
+            return Ok(json!({ "isIncomplete": true, "items": items }));
         }
 
         let Some((open, typed)) = text::completion_prefix(&text, offset) else {
             return Ok(json!({ "isIncomplete": false, "items": [] }));
         };
-        if typed.is_empty() {
-            // Every note in the vault is not a useful completion list.
+        // Nothing typed: every note in the vault is not a useful list. A `|`:
+        // the cursor is inside a link that already has its target.
+        if typed.is_empty() || typed.contains('|') {
             return Ok(json!({ "isIncomplete": true, "items": [] }));
         }
-
-        // The local index is a full-vault path+title search that returns
-        // instantly (no round trip) and matches path components blink.cmp
-        // would otherwise never see (see the `filterText` comment below). It
-        // only falls back to the network when the index has not finished its
-        // first load yet, so completion still works during that window --
-        // just without path awareness until the background fetch lands.
-        let notes: Vec<Listed> = if self.index.is_empty() {
-            self.client
-                .search_notes(&fulltext_query(typed), Some(50))
-                .unwrap_or_default()
-                .into_iter()
-                .map(|note| Listed {
-                    note_id: note.note_id,
-                    title: note.title,
-                    path: Vec::new(),
-                })
-                .collect()
-        } else {
-            self.index.search(typed, 50)
-        };
-
-        let start = index.position(&text, open);
-        let end = index.position(&text, offset);
-        let mut items: Vec<Value> = notes
-            .iter()
-            .enumerate()
-            .map(|(rank, note)| {
-                let breadcrumb = note.path.join(" > ");
-                // blink.cmp fuzzy-matches (and filters!) against `filterText`
-                // rather than `label`, using its own matcher rather than
-                // `index::search` -- see `slug_path` for why this is the
-                // shape that lets it. `sortText` carries the server's own
-                // ranking through as a tiebreak once blink's own score is
-                // equal.
-                let mut item = json!({
-                    "label": note.title,
-                    "kind": 17,
-                    "detail": note.note_id,
-                    "filterText": slug_path(&note.path, &note.title),
-                    "sortText": format!("{rank:04}"),
-                    "textEdit": {
-                        "range": range(start, end),
-                        "newText": format!("[[{}|{}]]", note.note_id, note.title),
-                    },
-                });
-                if !breadcrumb.is_empty() {
-                    item["labelDetails"] = json!({ "description": breadcrumb });
-                }
-                item
-            })
-            .collect();
-
-        // The index search above is still a single token: blink.cmp closes
-        // its own completion popup the instant a space is typed, so a
-        // multi-token query ("work proj alpha") can only be entered in a
-        // picker, never inline here. The textEdit removes the whole
-        // `[[typed` prefix (not just `typed`, unlike the `@today` items
-        // above) so the client-side command can insert a complete
-        // `[[id|title]]` regardless of how it was reached.
-        items.push(json!({
-            "label": "Search all notes...",
-            "kind": 14,
-            "detail": "path and title search across the whole vault",
-            "textEdit": {
-                "range": range(start, end),
-                "newText": "",
-            },
-            "command": {
-                "title": "search all notes",
-                "command": "rhizome.searchNotes",
-            },
-        }));
+        let range = range(index.position(&text, open), index.position(&text, offset));
+        let notes = self.link_candidates(typed);
+        let items = link_items(typed, &notes, &range, &note_id, now);
         Ok(json!({ "isIncomplete": true, "items": items }))
+    }
+
+    /// Notes a link being typed could mean. The local index is a full-vault
+    /// path+title search that returns instantly (no round trip) and matches
+    /// path components blink.cmp would otherwise never see (see `link_items`'
+    /// `filterText`). It only falls back to the network when the index has
+    /// not finished its first load yet, so completion still works during
+    /// that window -- just without path awareness until the fetch lands.
+    fn link_candidates(&self, typed: &str) -> Vec<Listed> {
+        if !self.index.is_empty() {
+            return self.index.search(typed, 50, true);
+        }
+        self.client
+            .search_notes(&fulltext_query(typed), Some(50))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|note| Listed {
+                note_id: note.note_id,
+                title: note.title,
+                path: Vec::new(),
+            })
+            .collect()
     }
 
     /// Completion for the metadata pop-out: a name under `labels:`/
@@ -1359,7 +1314,7 @@ impl Server {
                         notes.truncate(20);
                         notes
                     } else {
-                        self.index.search(&typed, 20)
+                        self.index.search(&typed, 20, false)
                     };
                     let items: Vec<Value> = notes
                         .iter()
@@ -1849,7 +1804,7 @@ impl Server {
         // does not exist; the latter only makes sense once it does.
         if self.title_of(&link.note_id).is_none() {
             return Ok(json!([{
-                "title": format!("Create note '{}'", link.title),
+                "title": format!("Create note '{}' under this note", link.title),
                 "command": {
                     "title": "create note",
                     "command": "rhizome.createFromLink",
@@ -1860,17 +1815,22 @@ impl Server {
                 },
             }]));
         }
+        // The client finds the link under the cursor itself, so no arguments.
+        let mut actions = vec![json!({
+            "title": "Point link at another note...",
+            "command": { "title": "repoint link", "command": "rhizome.repointLink" },
+        })];
         if link.path != link.note_id {
-            return Ok(json!([{
+            actions.push(json!({
                 "title": "Simplify link target",
                 "command": {
                     "title": "simplify link target",
                     "command": "rhizome.simplifyLink",
                     "arguments": [{ "path": link.path, "noteId": link.note_id }],
                 },
-            }]));
+            }));
         }
-        Ok(Value::Array(Vec::new()))
+        Ok(Value::Array(actions))
     }
 
     /// Code actions inside the metadata pop-out: "convert to list" on a
@@ -1920,6 +1880,95 @@ impl Server {
 
         actions
     }
+}
+
+/// The menu behind `[[typed` and `@typed`: the matching `notes`, then the day
+/// `typed` names if it reads as a date ("3 days from now"), then an offer to
+/// create a child note with that title.
+///
+/// Browsing the menu never creates anything: the date and create items only
+/// delete what was typed, and a client-side `command` (registered in Lua, run
+/// after that edit lands) creates the note and inserts the link. Trilium's
+/// calendar endpoint creates a day note as a side effect of reading it, so
+/// even the date has to wait until it is chosen.
+fn link_items(
+    typed: &str,
+    notes: &[Listed],
+    range: &Value,
+    parent_note_id: &str,
+    now: chrono::NaiveDateTime,
+) -> Vec<Value> {
+    let mut items: Vec<Value> = notes
+        .iter()
+        .enumerate()
+        .map(|(rank, note)| {
+            let breadcrumb = note.path.join(" > ");
+            // blink.cmp fuzzy-matches (and filters!) against `filterText`
+            // rather than `label`, using its own matcher rather than
+            // `index::search` -- see `slug_path` for why this is the shape
+            // that lets it. `sortText` carries the server's own ranking
+            // through as a tiebreak once blink's own score is equal.
+            let mut item = json!({
+                "label": note.title,
+                "kind": 17,
+                "detail": note.note_id,
+                "filterText": slug_path(&note.path, &note.title),
+                "sortText": format!("{rank:04}"),
+                "textEdit": {
+                    "range": range,
+                    "newText": format!("[[{}|{}]]", note.note_id, note.title),
+                },
+            });
+            if !breadcrumb.is_empty() {
+                item["labelDetails"] = json!({ "description": breadcrumb });
+            }
+            item
+        })
+        .collect();
+
+    if let Some(date) = text::natural_date(typed, now) {
+        items.push(date_item(typed, date, range));
+    }
+
+    let title = typed.trim();
+    if !title.is_empty() && !notes.iter().any(|n| n.title.eq_ignore_ascii_case(title)) {
+        items.push(json!({
+            "label": format!("+ Create '{title}' under this note"),
+            "kind": 14,
+            // Without this blink.cmp filters on the label, which what was
+            // typed almost never fuzzy-matches, and the item vanishes.
+            "filterText": typed,
+            // blink.cmp reads this off the item: an exact `filterText` match
+            // would otherwise rank the offer above every real note, where a
+            // stray accept creates a note nobody asked for. Other clients
+            // ignore the field.
+            "score_offset": -1000,
+            "textEdit": { "range": range, "newText": "" },
+            "command": {
+                "title": "create child note",
+                "command": "rhizome.createChild",
+                "arguments": [{ "title": title, "parentNoteId": parent_note_id }],
+            },
+        }));
+    }
+    items
+}
+
+/// A completion item that links the day note for `date`. `phrase` is what the
+/// user typed (or would type) to mean it, so it is also what gets matched.
+fn date_item(phrase: &str, date: chrono::NaiveDate, range: &Value) -> Value {
+    json!({
+        "label": phrase,
+        "labelDetails": { "description": date.format("%a %-d %b %Y").to_string() },
+        "kind": 15,
+        "detail": "day note",
+        "textEdit": { "range": range, "newText": "" },
+        "command": {
+            "title": "insert date note link",
+            "command": "rhizome.dateLink",
+            "arguments": [{ "date": date.to_string() }],
+        },
+    })
 }
 
 /// A safe fulltext query fragment for `typed`, for use with
@@ -2282,7 +2331,10 @@ fn initialize_result() -> Value {
             "positionEncoding": "utf-16",
             // Full sync. Notes are small and the server re-segments anyway.
             "textDocumentSync": { "openClose": true, "change": 1 },
-            "completionProvider": { "triggerCharacters": ["[", "@", ":", "-"] },
+            // The space is for multi-word links (`[[john doe`, `[[3 days from
+            // now`): a client that hides its menu on a space has to be told a
+            // space can still mean "ask again".
+            "completionProvider": { "triggerCharacters": ["[", "@", ":", "-", " "] },
             "hoverProvider": true,
             "definitionProvider": true,
             "inlayHintProvider": true,
@@ -2360,6 +2412,51 @@ mod tests {
             capabilities["completionProvider"]["triggerCharacters"][0],
             "["
         );
+    }
+
+    #[test]
+    fn link_items_offer_notes_then_a_date_then_creation() {
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 26)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        let john = Listed {
+            note_id: "abc123".to_string(),
+            title: "John Doe".to_string(),
+            path: vec!["People".to_string()],
+        };
+        let range = range((0, 0), (0, 6));
+        let labels = |typed: &str, notes: &[Listed]| -> Vec<String> {
+            link_items(typed, notes, &range, "parent", now)
+                .iter()
+                .map(|item| item["label"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        // A partial title: the note, then the offer to create what was typed.
+        assert_eq!(
+            labels("john", std::slice::from_ref(&john)),
+            ["John Doe", "+ Create 'john' under this note"]
+        );
+        // The full title already exists, so there is nothing to create.
+        assert_eq!(
+            labels("john doe", std::slice::from_ref(&john)),
+            ["John Doe"]
+        );
+
+        let items = link_items("3 days from now ", &[], &range, "parent", now);
+        assert_eq!(items[0]["labelDetails"]["description"], "Sun 29 Nov 2026");
+        assert_eq!(items[0]["command"]["arguments"][0]["date"], "2026-11-29");
+        // Trimmed for the title, untrimmed for the client's filter.
+        assert_eq!(
+            items[1]["command"]["arguments"][0]["title"],
+            "3 days from now"
+        );
+        assert_eq!(
+            items[1]["command"]["arguments"][0]["parentNoteId"],
+            "parent"
+        );
+        assert_eq!(items[1]["filterText"], "3 days from now ");
     }
 
     #[test]

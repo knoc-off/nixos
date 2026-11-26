@@ -196,18 +196,26 @@ local function client_config()
         end
       end,
     },
-    -- `@today` completion never creates anything just by being browsed: the
-    -- item's textEdit only deletes the typed "@keyword", and this handler
-    -- (run after that edit lands) is what actually resolves the date note and
-    -- inserts the link. That split exists because Trilium's calendar
-    -- endpoint creates the day note as a side effect of reading it.
+    -- Completing a date (`@today`, `[[3 days from now`) or "+ Create ..."
+    -- never creates anything just by being browsed: the item's textEdit only
+    -- deletes what was typed, and these handlers (run after that edit lands)
+    -- create the note and insert the link. That split exists because both
+    -- are writes -- Trilium's calendar endpoint creates a day note as a side
+    -- effect of reading it.
     commands = {
       ["rhizome.dateLink"] = function(command, ctx)
-        local keyword = command.arguments and command.arguments[1] and command.arguments[1].keyword
-        if not keyword then
+        local date = command.arguments and command.arguments[1] and command.arguments[1].date
+        if not date then
           return
         end
-        M.insert_date_link(keyword, ctx.bufnr)
+        M.insert_date_link(date, ctx.bufnr)
+      end,
+      ["rhizome.createChild"] = function(command, ctx)
+        local arg = command.arguments and command.arguments[1]
+        if not arg then
+          return
+        end
+        M.create_child_link(arg.title, arg.parentNoteId, ctx.bufnr)
       end,
       ["rhizome.createFromLink"] = function(command, ctx)
         local arg = command.arguments and command.arguments[1]
@@ -216,8 +224,8 @@ local function client_config()
         end
         M.create_from_link(arg.oldNoteId, arg.title, ctx.bufnr)
       end,
-      ["rhizome.searchNotes"] = function(_, ctx)
-        M.insert_link_from_index(ctx.bufnr)
+      ["rhizome.repointLink"] = function(_, ctx)
+        M.repoint_link(ctx.bufnr)
       end,
       ["rhizome.convertToList"] = function(command, ctx)
         local arg = command.arguments and command.arguments[1]
@@ -244,15 +252,19 @@ local function client_config()
   }
 end
 
+--- Insert a `[[noteId|Title]]` link at the cursor and leave the cursor after
+--- it. `note` is any server reply carrying `noteId` and `title`.
+local function insert_link_at_cursor(bufnr, note)
+  local link = ("[[%s|%s]]"):format(note.noteId, note.title)
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  vim.api.nvim_buf_set_text(bufnr, row - 1, col, row - 1, col, { link })
+  vim.api.nvim_win_set_cursor(0, { row, col + #link })
+end
+
 --- Resolve (and, via Trilium's calendar endpoint, get-or-create) the day note
---- for `keyword` and insert a reference link at the cursor.
-function M.insert_date_link(keyword, bufnr)
+--- for `date` (`YYYY-MM-DD`) and insert a reference link at the cursor.
+function M.insert_date_link(date, bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
-  local date = dates.keyword(keyword)
-  if not date then
-    notify("unknown date keyword '" .. keyword .. "'", vim.log.levels.ERROR)
-    return
-  end
   local client = vim.lsp.get_client_by_id(state.client_id)
   if not client then
     notify("backend is not running", vim.log.levels.ERROR)
@@ -263,11 +275,41 @@ function M.insert_date_link(keyword, bufnr)
       notify(err.message or vim.inspect(err), vim.log.levels.ERROR)
       return
     end
-    local link = ("[[%s|%s]]"):format(result.noteId, result.title)
-    local row, col = unpack(vim.api.nvim_win_get_cursor(0))
-    vim.api.nvim_buf_set_text(bufnr, row - 1, col, row - 1, col, { link })
-    vim.api.nvim_win_set_cursor(0, { row, col + #link })
+    insert_link_at_cursor(bufnr, result)
   end, bufnr)
+end
+
+--- Whether the cursor, in a note, is part-way through typing a link: after an
+--- unclosed `[[`, or (when `mention` is set) in an `@name`.
+local function typing_link(mention)
+  if not state.buffers[vim.api.nvim_get_current_buf()] then
+    return false
+  end
+  local before = vim.api.nvim_get_current_line():sub(1, vim.api.nvim_win_get_cursor(0)[2])
+  local open = before:match(".*()%[%[")
+  if open and not before:find("]]", open, true) then
+    return true
+  end
+  return mention and (before:match("^@%S*$") or before:match("%s@%S*$")) ~= nil
+end
+
+--- The two hooks a completion plugin needs for links to feel right, written
+--- for blink.cmp (the nixvim module wires both).
+---
+--- `M.typing_link()`: true while a link is being typed. Other sources
+--- (snippets, buffer words) should stand down then: they match only the last
+--- word typed, and outrank the note the whole query names.
+function M.typing_link()
+  return typing_link(true)
+end
+
+--- For `completion.trigger.show_on_blocked_trigger_characters`. blink refuses
+--- to treat a space as a trigger character, so its menu closes at every
+--- space; this lifts that only inside an unclosed `[[`, which is what keeps
+--- `[[john doe` and `[[3 days from now` completing as one query. Everywhere
+--- else it returns blink's own default.
+function M.blink_blocked_trigger_characters()
+  return typing_link(false) and { "\n", "\t" } or { " ", "\n", "\t" }
 end
 
 --- Start (or reuse) the backend and attach it to `bufnr`.
@@ -362,6 +404,13 @@ local function refresh_dirty_signs(bufnr)
   end, 300)
 end
 
+--- Start of every winbar rhizome sets: truncate from the left (the title is
+--- the end that matters) and dim the ancestors. Also how the `BufWinEnter`
+--- handler in `M.setup` recognises a winbar as ours when a window moves on
+--- to some other buffer -- like `conceallevel` below, `winbar` is
+--- window-local and would otherwise stay behind.
+local WINBAR_PREFIX = "%<%#RhizomePath#"
+
 --- `conceallevel`/`concealcursor`/`foldmethod` are window-local, not
 --- buffer-local -- setting them once at buffer-construction time either
 --- errors outright (`vim.bo[buf].conceallevel = ...` rejects window-local
@@ -372,8 +421,21 @@ end
 --- `BufWinEnter` for windows opened later (`:split`, a `:pedit` preview),
 --- is the only place they reliably stick.
 local function apply_window_options(bufnr, read_only)
+  local entry = state.buffers[bufnr]
+  local function literal(s)
+    return (s:gsub("%%", "%%%%"))
+  end
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     if vim.api.nvim_win_get_buf(win) == bufnr then
+      if entry then
+        -- Where this note lives, ancestors dimmed: `Waystone > People > John
+        -- Doe`. pcall because a window too short for a winbar rejects one.
+        local path = literal(table.concat(entry.path or {}, " > "))
+        local text = WINBAR_PREFIX .. (path ~= "" and path .. " > " or "") .. "%*" .. literal(entry.title or "")
+        pcall(function()
+          vim.wo[win].winbar = text
+        end)
+      end
       if state.opts.fold_opaque then
         vim.wo[win].foldmethod = "expr"
         -- The server knows exactly where every fence starts and ends
@@ -432,6 +494,9 @@ local function configure_buffer(bufnr, read_only)
   -- `gf` on a `[[noteId|Title]]` under the cursor -- see `M.includeexpr` for
   -- why this can't just trust the filename Vim hands it.
   vim.bo[bufnr].includeexpr = "v:lua.require'rhizome'.includeexpr(v:fname)"
+  vim.keymap.set("n", "g?", M.help, { buffer = bufnr, nowait = true, desc = "rhizome: what can I do here?" })
+  -- Here rather than in `setup`, so it survives a colorscheme change.
+  vim.api.nvim_set_hl(0, "RhizomePath", { default = true, link = "Comment" })
 
   -- A rhizome buffer has `filetype = "markdown"`, so any project-wide
   -- markdown formatter (prettierd) or linter (markdownlint) wired to run on
@@ -624,14 +689,17 @@ function M.open(note_id, opts)
   end
 
   local function place(result)
-    configure_buffer(bufnr, result.readOnly)
-    set_lines(bufnr, result.buffer)
+    -- Before `configure_buffer`, which reads the path back out for the winbar.
     state.buffers[bufnr] = {
       note_id = result.noteId,
       blob_id = result.blobId,
       read_only = result.readOnly,
+      title = result.title,
+      path = result.path,
     }
     state.note_bufnr[result.noteId] = bufnr
+    configure_buffer(bufnr, result.readOnly)
+    set_lines(bufnr, result.buffer)
     vim.api.nvim_buf_set_name(bufnr, "trilium://" .. result.noteId .. "/" .. sanitize_title(result.title))
     if opts.focus ~= false then
       place_window(bufnr, opts.mods)
@@ -787,6 +855,29 @@ local function mutate(method, note_id, params, on_done)
   end)
 end
 
+--- Create a text note titled `title` under `parent_id` and hand the reply
+--- (`noteId`, `title`, and `path`, its ancestors' titles) to `on_done`.
+local function create(parent_id, title, on_done)
+  local client = any_client()
+  if not client then
+    return
+  end
+  request(client, "rhizome/create", { parentNoteId = parent_id, title = title, type = "text" }, function(err, created)
+    if err then
+      notify(err.message or vim.inspect(err), vim.log.levels.ERROR)
+      return
+    end
+    on_done(created)
+  end)
+end
+
+--- Say where a note created without being opened ended up. (One that is
+--- opened shows its path in the winbar instead.)
+local function notify_created(created)
+  local path = table.concat(created.path or {}, " > ")
+  notify(("created '%s'%s"):format(created.title, path ~= "" and " under " .. path or " at the top level"))
+end
+
 --- Keep an already-open buffer for `note_id` in sync with a title changed
 --- elsewhere (rename, or any mutation that returns a fresh title) -- the
 --- buffer may not be the current one, so this cannot go through `M.rename`'s
@@ -798,6 +889,7 @@ local function sync_open_buffer(note_id, title)
   end
   if state.buffers[bufnr] then
     state.buffers[bufnr].title = title
+    apply_window_options(bufnr, state.buffers[bufnr].read_only)
   end
   vim.api.nvim_buf_set_name(bufnr, "trilium://" .. note_id .. "/" .. sanitize_title(title))
 end
@@ -839,14 +931,7 @@ end
 --- callback for whichever one gets chosen. `mini.pick` closes its window
 --- before running `choose`, so the callback is deferred a tick to land in
 --- the window the user is left looking at.
----
---- `extra.mappings` (a `mini.pick` `mappings` table -- see `:h
---- MiniPick-actions`) is silently ignored under `vim.ui.select`, which has
---- no notion of a keymap bound to the item under the cursor; callers that
---- rely on one (`browse`'s `<C-a>` action menu) must also offer an ordinary
---- item that does the same thing, so both front-ends stay usable.
-local function pick_one(name, items, choose, extra)
-  extra = extra or {}
+local function pick_one(name, items, choose)
   local pick = mini_pick()
   if pick then
     pick.start({
@@ -859,7 +944,6 @@ local function pick_one(name, items, choose, extra)
           end)
         end,
       },
-      mappings = extra.mappings,
     })
   else
     vim.ui.select(items, {
@@ -875,38 +959,48 @@ local function pick_one(name, items, choose, extra)
   end
 end
 
+--- Pick one note out of the whole local index, each shown with its ancestor
+--- path, and hand the chosen `{ noteId, title, path }` to `on_choose`.
+--- `mini.pick`'s own fuzzy filter narrows it, with no per-keystroke round
+--- trip, and its prompt takes spaces ("work proj alpha").
+local function pick_note(name, on_choose)
+  local client = any_client()
+  if not client then
+    return
+  end
+  request(client, "rhizome/notes", {}, function(err, notes)
+    if err then
+      notify("index unavailable: " .. (err.message or vim.inspect(err)), vim.log.levels.ERROR)
+      return
+    end
+    if not notes or #notes == 0 then
+      notify("no notes indexed yet -- try :Rhizome reindex")
+      return
+    end
+    local items = {}
+    for _, note in ipairs(notes) do
+      table.insert(items, { text = display_text(note), note = note })
+    end
+    pick_one(name, items, function(item)
+      on_choose(item.note)
+    end)
+  end)
+end
+
 --- Search notes and open the chosen one. An empty query browses the entire
 --- local index -- `mini.pick`'s own live fuzzy filter narrows it
 --- interactively, with no per-keystroke round trip -- while a typed query is
 --- narrowed server-side first (see `rhizome/search`'s index-first-with-fallback
 --- search).
 function M.pick(query, mods)
-  local client = any_client()
-  if not client then
+  if query == "" or query == nil then
+    pick_note("Trilium notes", function(note)
+      M.open(note.noteId, { mods = mods })
+    end)
     return
   end
-
-  if query == "" or query == nil then
-    request(client, "rhizome/notes", {}, function(err, notes)
-      if err then
-        notify("index unavailable: " .. (err.message or vim.inspect(err)), vim.log.levels.ERROR)
-        return
-      end
-      if not notes or #notes == 0 then
-        notify("no notes indexed yet -- try :Rhizome reindex")
-        return
-      end
-      local items = {}
-      for _, note in ipairs(notes) do
-        table.insert(items, {
-          text = display_text({ title = note.title, path = note.path }),
-          note_id = note.noteId,
-        })
-      end
-      pick_one("Trilium notes", items, function(item)
-        M.open(item.note_id, { mods = mods })
-      end)
-    end)
+  local client = any_client()
+  if not client then
     return
   end
 
@@ -934,210 +1028,341 @@ function M.pick(query, mods)
   end)
 end
 
---- `:Rhizome browse`: walk the note hierarchy one level at a time instead of
---- `pick`'s flat search. `stack` is the trail of `{ note_id, title }` drilled
---- into so far (root when empty/omitted) -- kept client-side and passed back
---- in on every recursive call, rather than asking the server for "the
+--- Create `titles[1]` under `parent_id`, `titles[2]` under that, and so on,
+--- then hand the last one created to `on_done`.
+local function create_chain(parent_id, titles, on_done)
+  local function step(i, parent)
+    create(parent, titles[i], function(created)
+      if i == #titles then
+        on_done(created)
+      else
+        step(i + 1, created.noteId)
+      end
+    end)
+  end
+  step(1, parent_id)
+end
+
+--- `:Rhizome browse`: walk the note hierarchy in one picker that stays open,
+--- instead of `pick`'s flat search. Type to filter the level you are in;
+--- `<Right>` goes into the highlighted note, `<Left>` backs out, `<CR>` opens
+--- it. The last row creates a note here from whatever is typed -- and
+--- `<Right>` on it queues that title as a level, so a whole new path can be
+--- typed before anything exists: `Clients<Right>Acme<CR>`. Nothing is
+--- created until that final `<CR>`. `?` lists every key.
+---
+--- `stack` is the trail of `{ note_id, title }` gone into so far (root when
+--- empty/omitted). It is kept here rather than asking the server for "the
 --- parent", because that question has no single answer for a note cloned
---- into several parents; this way `..` always retraces the path taken in,
---- never jumps to some canonical location.
+--- into several parents; this way `<Left>` always retraces the path taken in.
 ---
 --- `opts.show_archived` reveals notes carrying `#archived`, hidden by
---- default (matching Trilium's own tree) behind a "show archived" item
---- rather than a separate toggle command.
+--- default to match Trilium's own tree.
 ---
 --- `opts.choose_container = { verb, on_choose }` turns browse into a
---- destination picker: drilling in still works the same way, but every
---- level offers "<verb> here" instead of "open"/"+ new note", and choosing
---- any child always drills into it (there is no note to open, only a
---- container to descend into or land on). `on_choose(note_id)` fires once
---- and the picker session ends there -- see `M.pick_destination`.
-local function pop_stack(stack)
-  local popped = {}
-  for i = 1, #stack - 1 do
-    popped[i] = stack[i]
-  end
-  return popped
-end
-
-local function push_stack(stack, note_id, title)
-  local pushed = {}
-  for i = 1, #stack do
-    pushed[i] = stack[i]
-  end
-  pushed[#pushed + 1] = { note_id = note_id, title = title }
-  return pushed
-end
-
+--- destination picker: the first row is "<verb> here", `<CR>` on any other
+--- row picks that note, and nothing can be created or changed.
+--- `on_choose(note_id)` fires once -- see `M.pick_destination`.
 function M.browse(stack, mods, opts)
-  stack = stack or {}
+  stack = vim.deepcopy(stack or {})
   opts = opts or {}
   local container = opts.choose_container
+  local show_archived = opts.show_archived
+  local pick = mini_pick()
+  if not pick then
+    notify("browse needs mini.pick", vim.log.levels.ERROR)
+    return
+  end
   local client = any_client()
   if not client then
     return
   end
 
-  local here = stack[#stack]
-  request(client, "rhizome/children", { noteId = here and here.note_id or "root" }, function(err, result)
-    if err then
-      notify("browse failed: " .. (err.message or vim.inspect(err)), vim.log.levels.ERROR)
-      return
-    end
-    local all_children = (result and result.children) or {}
-    if #all_children == 0 and not here and not container then
-      notify("no notes indexed yet -- try :Rhizome reindex")
-      return
-    end
-
-    local archived_count = 0
-    local children = {}
-    for _, child in ipairs(all_children) do
-      if child.archived then
-        archived_count = archived_count + 1
-      end
-      if not child.archived or opts.show_archived then
-        table.insert(children, child)
+  local hidden = 0
+  local function here_id()
+    for i = #stack, 1, -1 do
+      if stack[i].note_id then
+        return stack[i].note_id
       end
     end
+    return "root"
+  end
 
+  --- The picker's footer: where you are, then the keys that matter most.
+  local function name()
+    local parts = {}
+    for _, level in ipairs(stack) do
+      table.insert(parts, (level.note_id and "" or "+") .. level.title)
+    end
+    -- Kept short: mini.pick cuts a footer that does not fit from the left,
+    -- which would be the path. What <CR> does is on the rows themselves.
+    return ("%s%s  |  <Right> in  <Left> out  ? keys"):format(
+      #parts > 0 and table.concat(parts, " > ") or "root",
+      hidden > 0 and ("  (%d archived hidden)"):format(hidden) or ""
+    )
+  end
+
+  local function rows(children)
+    hidden = 0
     local items = {}
-    if here then
-      if container then
-        table.insert(items, { text = ("-> %s here ('%s')"):format(container.verb, here.title), kind = "choose" })
-      else
-        table.insert(items, { text = ".  open '" .. here.title .. "'", kind = "open" })
-      end
-      local up = stack[#stack - 1]
-      table.insert(items, { text = "..  up to " .. (up and ("'" .. up.title .. "'") or "root"), kind = "up" })
-    elseif container then
-      table.insert(items, { text = "->  choose root", kind = "choose", note_id = "root" })
-    else
-      table.insert(items, { text = "+  new top-level note", kind = "new_root" })
-    end
-    if archived_count > 0 and not opts.show_archived then
-      table.insert(
-        items,
-        { text = ("(%d archived hidden -- select to show)"):format(archived_count), kind = "show_archived" }
-      )
-    end
-    for _, child in ipairs(children) do
-      local suffix = ""
-      if child.childCount and child.childCount > 0 then
-        suffix = suffix .. ("  (%d)"):format(child.childCount)
-      end
-      if child.cloneCount and child.cloneCount > 1 then
-        suffix = suffix .. "  (clone)"
-      end
-      if child.archived then
-        suffix = suffix .. "  (archived)"
-      end
+    if container then
+      local here = stack[#stack]
       table.insert(items, {
-        text = child.title .. suffix,
-        kind = "child",
-        note_id = child.noteId,
-        title = child.title,
-        has_children = (child.childCount or 0) > 0,
+        text = ("-> %s here (%s)"):format(container.verb, here and here.title or "root"),
+        kind = "choose",
+        note_id = here_id(),
       })
     end
-    --- Fallback only for `vim.ui.select`, which has no keymaps at all --
-    --- under `mini.pick`, `<C-a>` covers the exact same ground (on a child
-    --- row or on `.` itself) without a permanent extra row in the list.
-    if not container and not mini_pick() and (here or #children > 0) then
-      table.insert(items, { text = "?  act on a note...", kind = "actions_menu" })
-    end
-
-    --- `<C-a>` under `mini.pick`: act on whichever row the cursor is on --
-    --- a child, or `.` itself (the note currently being browsed) -- without
-    --- leaving the picker to type a command. Only wired outside
-    --- `choose_container` mode (a destination picker has nothing to act
-    --- on). Acting on `.` computes the parent/stack one level up, since
-    --- that level is what a rename/move/delete invalidates and what
-    --- `refresh` should land back on.
-    local mappings = nil
-    if not container then
-      mappings = {
-        act_on_note = {
-          char = "<C-a>",
-          func = function()
-            local pick = mini_pick()
-            if not pick then
-              return
-            end
-            local matches = pick.get_picker_matches()
-            local current = matches and matches.current
-            if not current then
-              return
-            end
-            local note_id, title, parent_note_id, target_stack
-            if current.kind == "child" then
-              note_id, title = current.note_id, current.title
-              parent_note_id, target_stack = here and here.note_id or "root", stack
-            elseif current.kind == "open" and here then
-              local popped = pop_stack(stack)
-              note_id, title = here.note_id, here.title
-              parent_note_id, target_stack = popped[#popped] and popped[#popped].note_id or "root", popped
-            else
-              return
-            end
-            -- `true` tells mini.pick itself to stop (see `:h
-            -- MiniPick-actions`); deferring the actual submenu a tick, the
-            -- same way `pick_one`'s own `choose` does, lands it in the
-            -- window mini.pick leaves behind rather than racing its own
-            -- close.
-            vim.schedule(function()
-              M.note_action_menu(note_id, title, parent_note_id, target_stack, mods, opts)
-            end)
-            return true
-          end,
-        },
-      }
-    end
-
-    pick_one(here and here.title or "Trilium notes", items, function(item)
-      if item.kind == "up" then
-        M.browse(pop_stack(stack), mods, opts)
-      elseif item.kind == "open" then
-        M.open(here.note_id, { mods = mods })
-      elseif item.kind == "new_root" then
-        local title = vim.fn.input({ prompt = "New note title: " })
-        if title ~= "" then
-          M.create_note(title, "root", mods)
-        end
-      elseif item.kind == "show_archived" then
-        M.browse(stack, mods, vim.tbl_extend("force", opts, { show_archived = true }))
-      elseif item.kind == "choose" then
-        container.on_choose(item.note_id or here.note_id)
-      elseif item.kind == "actions_menu" then
-        local action_items = {}
-        if here then
-          table.insert(
-            action_items,
-            { text = ".  " .. here.title, note_id = here.note_id, title = here.title, is_here = true }
-          )
-        end
-        for _, child in ipairs(children) do
-          table.insert(action_items, { text = child.title, note_id = child.noteId, title = child.title })
-        end
-        pick_one("act on which note?", action_items, function(picked)
-          if picked.is_here then
-            local popped = pop_stack(stack)
-            local parent_id = popped[#popped] and popped[#popped].note_id or "root"
-            M.note_action_menu(picked.note_id, picked.title, parent_id, popped, mods, opts)
-          else
-            M.note_action_menu(picked.note_id, picked.title, here and here.note_id or "root", stack, mods, opts)
-          end
-        end)
+    for _, child in ipairs(children) do
+      if child.archived and not show_archived then
+        hidden = hidden + 1
       else
-        local pushed = push_stack(stack, item.note_id, item.title)
-        if container or item.has_children then
-          M.browse(pushed, mods, opts)
-        else
-          M.open(item.note_id, { mods = mods })
+        local suffix = ""
+        if child.childCount and child.childCount > 0 then
+          suffix = suffix .. ("  (%d)"):format(child.childCount)
+        end
+        if child.cloneCount and child.cloneCount > 1 then
+          suffix = suffix .. "  (clone)"
+        end
+        if child.archived then
+          suffix = suffix .. "  (archived)"
+        end
+        table.insert(items, {
+          text = child.title .. suffix,
+          kind = "child",
+          note_id = child.noteId,
+          title = child.title,
+          archived = child.archived,
+        })
+      end
+    end
+    if not container then
+      -- Never matches a query (see `match` below, which appends it instead).
+      table.insert(items, { text = "", kind = "create" })
+    end
+    return items
+  end
+
+  local function current()
+    local matches = pick.get_picker_matches()
+    return matches and matches.current
+  end
+  local function query()
+    return table.concat(pick.get_picker_query())
+  end
+
+  local start
+
+  --- Show the level `stack` now points at, in the open picker if there is
+  --- one. `focus_id` puts the cursor on that note -- the one just backed out
+  --- of, so `<Left><CR>` opens the level you were in.
+  local function load(focus_id)
+    local function show(children)
+      local items = rows(children)
+      if not pick.is_picker_active() then
+        start(items)
+        return
+      end
+      pick.set_picker_query({})
+      pick.set_picker_items(items)
+      pick.set_picker_opts({ source = { name = name() } })
+      for i, item in ipairs(items) do
+        if focus_id and item.note_id == focus_id and item.kind == "child" then
+          pick.set_picker_match_inds({ i }, "current")
         end
       end
-    end, { mappings = mappings })
-  end)
+    end
+    local here = stack[#stack]
+    if here and not here.note_id then
+      -- A queued level does not exist yet, so it has nothing in it.
+      show({})
+      return
+    end
+    request(client, "rhizome/children", { noteId = here_id() }, function(err, result)
+      if err then
+        notify("browse failed: " .. (err.message or vim.inspect(err)), vim.log.levels.ERROR)
+        return
+      end
+      show((result and result.children) or {})
+    end)
+  end
+
+  --- A mapping that acts on the highlighted note: stop the picker, run
+  --- `fn(item, parent_id, reopen)`, and `reopen` lands back on this level.
+  local function verb(fn)
+    return function()
+      local item = current()
+      if not (item and item.kind == "child") then
+        return
+      end
+      local parent_id, level = here_id(), vim.deepcopy(stack)
+      -- Deferred a tick so prompts and pickers land in the window mini.pick
+      -- leaves behind rather than racing its own close.
+      vim.schedule(function()
+        fn(item, parent_id, function()
+          M.browse(level, mods, { show_archived = show_archived })
+        end)
+      end)
+      return true
+    end
+  end
+
+  -- The table keys are what `?` shows, so they are written to be read. The
+  -- built-ins whose keys are reused are switched off by name: mini.pick
+  -- warns on every start when a custom mapping shadows a live built-in.
+  local mappings = {
+    toggle_info = "?",
+    caret_left = "",
+    caret_right = "",
+    paste = "",
+    mark = "",
+    mark_all = "",
+    ["Go into note"] = {
+      char = "<Right>",
+      func = function()
+        local item, typed = current(), query()
+        if item and item.kind == "child" then
+          table.insert(stack, { note_id = item.note_id, title = item.title })
+        elseif item and item.kind == "create" and typed ~= "" then
+          table.insert(stack, { title = typed })
+        else
+          return
+        end
+        load()
+      end,
+    },
+    ["Back out one level"] = {
+      char = "<Left>",
+      func = function()
+        local left = table.remove(stack)
+        if left then
+          load(left.note_id)
+        end
+      end,
+    },
+  }
+  if not container then
+    mappings["Rename"] = {
+      char = "<C-r>",
+      func = verb(function(item, _, reopen)
+        local title = vim.fn.input({ prompt = "Rename to: ", default = item.title })
+        if title ~= "" and title ~= item.title then
+          M.rename_note(item.note_id, title, reopen)
+        else
+          reopen()
+        end
+      end),
+    }
+    mappings["Move to another parent"] = {
+      char = "<C-o>",
+      func = verb(function(item, parent_id, reopen)
+        M.pick_destination("move", function(target_id)
+          M.move_note_to(item.note_id, parent_id, target_id, reopen)
+        end)
+      end),
+    }
+    mappings["Clone to another parent"] = {
+      char = "<C-y>",
+      func = verb(function(item, _, reopen)
+        M.pick_destination("clone", function(target_id)
+          M.clone_note_to(item.note_id, target_id, reopen)
+        end)
+      end),
+    }
+    mappings["Unlink from this parent"] = {
+      char = "<C-x>",
+      func = verb(function(item, parent_id, reopen)
+        M.unlink_note_from(item.note_id, parent_id, reopen)
+      end),
+    }
+    mappings["Delete everywhere"] = {
+      char = "<C-d>",
+      func = verb(function(item, _, reopen)
+        -- One keystroke away from <C-f>, so unlike `:Rhizome delete` it asks.
+        if vim.fn.confirm(("Delete '%s' everywhere?"):format(item.title), "&Delete\n&Cancel", 2) == 1 then
+          M.delete_note(item.note_id, reopen)
+        else
+          reopen()
+        end
+      end),
+    }
+    mappings["Archive or unarchive"] = {
+      char = "<C-a>",
+      func = verb(function(item, _, reopen)
+        (item.archived and M.unarchive_note or M.archive_note)(item.note_id, reopen)
+      end),
+    }
+    mappings["Show or hide archived notes"] = {
+      char = "<M-a>",
+      func = function()
+        show_archived = not show_archived
+        load()
+      end,
+    }
+  end
+
+  start = function(items)
+    pick.start({
+      source = {
+        items = items,
+        name = name(),
+        -- The create row goes last whatever was typed: below every real
+        -- match, and the only row left once nothing matches.
+        match = function(stritems, inds, typed)
+          local create_row = not container and #stritems or nil
+          local matched = vim.tbl_filter(function(i)
+            return i ~= create_row
+          end, pick.default_match(stritems, inds, typed, { sync = true }))
+          table.insert(matched, create_row)
+          return matched
+        end,
+        show = function(buf_id, shown, typed)
+          -- Not `typed`: under 'ignorecase' that arrives lowercased.
+          local title = query()
+          pick.default_show(
+            buf_id,
+            vim.tbl_map(function(item)
+              if item.kind ~= "create" then
+                return item
+              end
+              return title == "" and "+  type a title to create a note here"
+                or ("+  create '%s' here"):format(title)
+            end, shown),
+            typed
+          )
+        end,
+        choose = function(item)
+          local typed = query()
+          if item.kind == "create" and typed == "" then
+            -- Nothing to create yet; `true` keeps the picker open.
+            return true
+          end
+          -- Deferred for the same reason as `verb`.
+          vim.schedule(function()
+            if container then
+              container.on_choose(item.note_id)
+            elseif item.kind == "child" then
+              M.open(item.note_id, { mods = mods })
+            else
+              local titles = {}
+              for _, level in ipairs(stack) do
+                if not level.note_id then
+                  table.insert(titles, level.title)
+                end
+              end
+              table.insert(titles, typed)
+              create_chain(here_id(), titles, function(created)
+                M.open(created.noteId, { mods = mods })
+              end)
+            end
+          end)
+        end,
+      },
+      mappings = mappings,
+    })
+  end
+
+  load()
 end
 
 --- `:Rhizome browse .`: drill straight into `note_id`'s own children, with
@@ -1186,8 +1411,8 @@ end
 
 --- Let the user drill down to a destination note via `browse` itself
 --- (`opts.choose_container`), then hand its id to `on_choose`. The single
---- entry point behind both "move to..."/"clone to..." in the action menu
---- and the buffer-bound `:Rhizome move`/`:Rhizome clone` commands.
+--- entry point behind both the browser's move/clone keys and the
+--- buffer-bound `:Rhizome move`/`:Rhizome clone` commands.
 function M.pick_destination(verb, on_choose)
   M.browse({}, {}, {
     choose_container = { verb = verb, on_choose = on_choose },
@@ -1344,60 +1569,6 @@ function M.delete_note(note_id, on_done)
   end)
 end
 
---- The `<C-a>`/"act on a note..." submenu inside `browse`: every mutation
---- verb in one place, all built on the same primitives the buffer-bound
---- `:Rhizome` commands use. `parent_note_id` and `stack` are always already
---- known here (browse just drilled through them), so move/clone/unlink skip
---- the disambiguation `M.move_note`/`M.unlink_note` would otherwise need to
---- do, and `refresh` re-enters browse at the same level on success so the
---- list reflects the change immediately. `opts` is the `browse_opts` (e.g.
---- `show_archived`) the caller was displaying, threaded through `refresh` so
---- acting on a note doesn't silently re-hide what was shown.
-function M.note_action_menu(note_id, title, parent_note_id, stack, mods, opts)
-  local function refresh()
-    M.browse(stack, mods, opts)
-  end
-  local verbs = {
-    { text = "new child note...", kind = "new" },
-    { text = "rename", kind = "rename" },
-    { text = "move to...", kind = "move" },
-    { text = "clone to...", kind = "clone" },
-    { text = "unlink from here", kind = "unlink" },
-    { text = "delete everywhere", kind = "delete" },
-    { text = "archive", kind = "archive" },
-    { text = "unarchive", kind = "unarchive" },
-  }
-  pick_one(title, verbs, function(item)
-    if item.kind == "new" then
-      local new_title = vim.fn.input({ prompt = "New note title: " })
-      if new_title ~= "" then
-        M.create_note(new_title, note_id, mods)
-      end
-    elseif item.kind == "rename" then
-      local new_title = vim.fn.input({ prompt = "Rename to: ", default = title })
-      if new_title ~= "" and new_title ~= title then
-        M.rename_note(note_id, new_title, refresh)
-      end
-    elseif item.kind == "move" then
-      M.pick_destination("move", function(target_id)
-        M.move_note_to(note_id, parent_note_id, target_id, refresh)
-      end)
-    elseif item.kind == "clone" then
-      M.pick_destination("clone", function(target_id)
-        M.clone_note_to(note_id, target_id, refresh)
-      end)
-    elseif item.kind == "unlink" then
-      M.unlink_note_from(note_id, parent_note_id, refresh)
-    elseif item.kind == "delete" then
-      M.delete_note(note_id, refresh)
-    elseif item.kind == "archive" then
-      M.archive_note(note_id, refresh)
-    elseif item.kind == "unarchive" then
-      M.unarchive_note(note_id, refresh)
-    end
-  end)
-end
-
 --- Open the day note for `keyword` ("today", "yesterday", "tomorrow") or a
 --- literal `YYYY-MM-DD`.
 function M.open_date_note(keyword, mods)
@@ -1443,12 +1614,8 @@ function M.create_note(title, parent_note_id, mods)
   end
 
   local function do_create(parent)
-    request(client, "rhizome/create", { parentNoteId = parent, title = title, type = "text" }, function(err, result)
-      if err then
-        notify(err.message or vim.inspect(err), vim.log.levels.ERROR)
-        return
-      end
-      M.open(result.noteId, { mods = mods })
+    create(parent, title, function(created)
+      M.open(created.noteId, { mods = mods })
     end)
   end
 
@@ -1466,35 +1633,61 @@ function M.create_note(title, parent_note_id, mods)
   end)
 end
 
---- Code action on a broken `[[oldId|Title]]`: create a new note with that
---- title and repoint every occurrence of the old id, in this buffer, at it.
---- The new note gets a fresh id from Trilium rather than reusing `oldId`,
---- since ETAPI create-note does not let a caller choose one.
+--- "+ Create ..." in the `[[`/`@` menu: make `title` a child of the note
+--- being edited and link it where the cursor is.
+function M.create_child_link(title, parent_note_id, bufnr)
+  bufnr = bufnr or vim.api.nvim_get_current_buf()
+  create(parent_note_id, title, function(created)
+    insert_link_at_cursor(bufnr, created)
+    notify_created(created)
+  end)
+end
+
+--- Code action on a broken link -- `[[New Idea]]` typed by hand, or a
+--- `[[oldId|Title]]` whose note is gone: create a child of this note with
+--- that title and repoint every occurrence of the old target, in this
+--- buffer, at it. The new note gets a fresh id from Trilium rather than
+--- reusing `oldId`, since ETAPI create-note does not let a caller choose one.
 function M.create_from_link(old_id, title, bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
-  local client = any_client()
-  if not client then
+  local entry = state.buffers[bufnr]
+  if not entry then
+    notify("not a Trilium buffer", vim.log.levels.ERROR)
     return
   end
-  local date = dates.today()
-  request(client, "rhizome/inbox", { date = date }, function(err, inbox)
-    if err then
-      notify(err.message or vim.inspect(err), vim.log.levels.ERROR)
-      return
+  create(entry.note_id, title, function(created)
+    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+    local pattern = "%[%[" .. vim.pesc(old_id)
+    for i, line in ipairs(lines) do
+      -- A bare `[[x]]` gains a `|Title`: without one it is not a link at
+      -- all once saved, just literal text. Function replacements, so a `%`
+      -- in a title is not read as a capture reference.
+      lines[i] = line
+        :gsub(pattern .. "|", function()
+          return "[[" .. created.noteId .. "|"
+        end)
+        :gsub(pattern .. "%]%]", function()
+          return ("[[%s|%s]]"):format(created.noteId, created.title)
+        end)
     end
-    request(client, "rhizome/create", { parentNoteId = inbox.noteId, title = title, type = "text" }, function(err2, created)
-      if err2 then
-        notify(err2.message or vim.inspect(err2), vim.log.levels.ERROR)
-        return
-      end
-      local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-      local pattern = vim.pesc(old_id)
-      for i, line in ipairs(lines) do
-        lines[i] = line:gsub("%[%[" .. pattern .. "([|%]])", "[[" .. created.noteId .. "%1")
-      end
-      vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
-      notify("created '" .. created.title .. "' and linked it")
-    end)
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+    notify_created(created)
+  end)
+end
+
+--- Code action on a link: pick another note and point this one link (the
+--- one under the cursor, not every link to the same note) at it.
+function M.repoint_link(bufnr)
+  bufnr = bufnr or vim.api.nvim_get_current_buf()
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  local link = require("rhizome.links").link_at(vim.api.nvim_get_current_line(), col)
+  if not link then
+    notify("no link under the cursor", vim.log.levels.ERROR)
+    return
+  end
+  pick_note("Point link at", function(note)
+    local replacement = ("[[%s|%s]]"):format(note.noteId, note.title)
+    vim.api.nvim_buf_set_text(bufnr, row - 1, link.start_col, row - 1, link.end_col, { replacement })
   end)
 end
 
@@ -1586,59 +1779,23 @@ function M.insert_link(query)
     end
 
     pick_one("Link a note", items, function(item)
-      local link = ("[[%s|%s]]"):format(item.note.noteId, item.note.title)
-      local row, col = unpack(vim.api.nvim_win_get_cursor(0))
-      vim.api.nvim_buf_set_text(0, row - 1, col, row - 1, col, { link })
-      vim.api.nvim_win_set_cursor(0, { row, col + #link })
+      insert_link_at_cursor(0, item.note)
     end)
   end)
 end
 
---- Multi-token path search over the local note index ("work proj alpha" ->
---- Work > Projects > Alpha), for cases the inline `[[` menu can't reach.
---- blink.cmp closes its completion popup on a space -- its keyword set has
---- no concept of one -- so a query of more than one token can only be typed
---- into a picker's own prompt, never into the buffer itself. Reached either
---- directly (`:Rhizome notes`) or via the "Search all notes..." item at the
---- bottom of the `[[` completion menu (`rhizome.searchNotes`, registered as
---- a client command below).
+--- `:Rhizome notes`: pick from every note by title or path and link it at
+--- the cursor -- the `[[` menu's job, in a picker.
 ---@param bufnr? integer
 function M.insert_link_from_index(bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
-  local client = any_client()
-  if not client then
-    return
-  end
-  request(client, "rhizome/notes", {}, function(err, notes)
-    if err then
-      notify("index unavailable: " .. (err.message or vim.inspect(err)), vim.log.levels.ERROR)
-      return
-    end
-    if not notes or #notes == 0 then
-      notify("no notes indexed yet -- try :Rhizome reindex")
-      return
-    end
-    local items = {}
-    for _, note in ipairs(notes) do
-      local breadcrumb = #note.path > 0 and (table.concat(note.path, " > ") .. " > ") or ""
-      table.insert(items, {
-        text = breadcrumb .. note.title,
-        note_id = note.noteId,
-        title = note.title,
-      })
-    end
-
-    pick_one("All notes", items, function(item)
-      local link = ("[[%s|%s]]"):format(item.note_id, item.title)
-      local row, col = unpack(vim.api.nvim_win_get_cursor(0))
-      vim.api.nvim_buf_set_text(bufnr, row - 1, col, row - 1, col, { link })
-      vim.api.nvim_win_set_cursor(0, { row, col + #link })
-    end)
+  pick_note("All notes", function(note)
+    insert_link_at_cursor(bufnr, note)
   end)
 end
 
---- Force a full refresh of the local note index behind `insert_link_from_index`
---- and the "Search all notes..." completion item.
+--- Force a full refresh of the local note index behind the pickers and the
+--- `[[` menu.
 function M.reindex()
   local client = any_client()
   if not client then
@@ -1699,13 +1856,8 @@ local function metadata_request(method, params, on_done)
 end
 
 function M.rename(title)
-  metadata_request("rhizome/rename", { title = title }, function(result, bufnr)
-    if state.buffers[bufnr] then
-      state.buffers[bufnr].title = result.title
-    end
-    if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
-      vim.api.nvim_buf_set_name(bufnr, "trilium://" .. result.noteId .. "/" .. sanitize_title(result.title))
-    end
+  metadata_request("rhizome/rename", { title = title }, function(result)
+    sync_open_buffer(result.noteId, result.title)
     -- Any open buffer may hold a `[[thisNoteId|old title]]` link; its cached
     -- display title is now stale.
     require("rhizome.links").invalidate()
@@ -1745,6 +1897,58 @@ local function append_schema_section(lines, heading, items)
   end
 end
 
+--- A read-only float of `lines`, closed with `q`.
+local function help_float(title, lines)
+  local help_buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(help_buf, 0, -1, false, lines)
+  vim.bo[help_buf].modifiable = false
+  vim.bo[help_buf].bufhidden = "wipe"
+  local width = 0
+  for _, line in ipairs(lines) do
+    width = math.max(width, #line)
+  end
+  vim.api.nvim_open_win(help_buf, true, {
+    relative = "editor",
+    width = math.min(width + 2, vim.o.columns - 8),
+    height = math.min(#lines + 1, vim.o.lines - 10),
+    row = 4,
+    col = 4,
+    border = "rounded",
+    title = title,
+    footer = " q close ",
+  })
+  vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = help_buf, nowait = true })
+end
+
+--- `g?` in a note: what can be typed here, and every `:Rhizome` verb. The
+--- verbs come from the action table itself, so this cannot go stale.
+function M.help()
+  local lines = {
+    "Linking, as you type",
+    "  [[name               a note, by any part of its title or path",
+    "  [[3 days from now    a day: tomorrow, next friday, nov 20, in 2 weeks",
+    "  + Create ...         last item in that menu: a new child of this note",
+    "  @name                the same menu; a bare @ offers today and tomorrow",
+    "",
+    "On a link",
+    "  gf                   open it",
+    "  code action          create a missing note, or point the link elsewhere",
+    "",
+    "This note",
+    "  :w                   save to Trilium",
+    "  :Rhizome browse .    its children; ? in the browser lists the keys",
+    "",
+    "Commands -- :Rhizome <verb>",
+  }
+  local actions = require("rhizome.actions").actions
+  local names = vim.tbl_keys(actions)
+  table.sort(names)
+  for _, name in ipairs(names) do
+    table.insert(lines, ("  %-20s %s"):format(name, actions[name].desc))
+  end
+  help_float(" rhizome ", lines)
+end
+
 --- `g?` in the metadata pop-out: a second float over the keymap and syntax
 --- reference, plus (once `rhizome/metadataSchema` answers) what this
 --- specific note's labels and relations actually are. The syntax half needs
@@ -1775,25 +1979,7 @@ local function metadata_help(client, note_id, parent_buf)
     if extra then
       vim.list_extend(lines, extra)
     end
-    local help_buf = vim.api.nvim_create_buf(false, true)
-    vim.api.nvim_buf_set_lines(help_buf, 0, -1, false, lines)
-    vim.bo[help_buf].modifiable = false
-    vim.bo[help_buf].bufhidden = "wipe"
-    local width = 0
-    for _, line in ipairs(lines) do
-      width = math.max(width, #line)
-    end
-    vim.api.nvim_open_win(help_buf, true, {
-      relative = "editor",
-      width = math.min(width + 2, vim.o.columns - 8),
-      height = math.min(#lines + 1, vim.o.lines - 10),
-      row = 4,
-      col = 4,
-      border = "rounded",
-      title = " metadata help ",
-      footer = " q close ",
-    })
-    vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = help_buf, nowait = true })
+    help_float(" metadata help ", lines)
   end
 
   request(client, "rhizome/metadataSchema", { noteId = note_id }, function(err, schema)
@@ -1961,6 +2147,17 @@ function M.setup(opts)
       local note_id = note_id_from_uri(args.file)
       if note_id and not state.buffers[args.buf] then
         M.open(note_id, { focus = false, sync = true, scratch_buf = args.buf })
+      end
+    end,
+  })
+
+  -- A window that showed a note keeps the note's winbar when it moves on to
+  -- another buffer; take ours (and only ours) back down.
+  vim.api.nvim_create_autocmd("BufWinEnter", {
+    group = group,
+    callback = function(args)
+      if not state.buffers[args.buf] and vim.startswith(vim.wo.winbar, WINBAR_PREFIX) then
+        vim.wo.winbar = ""
       end
     end,
   })

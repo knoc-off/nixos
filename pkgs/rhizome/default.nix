@@ -92,6 +92,11 @@ let
       TZ=Europe/Berlin TZDIR=${pkgs.tzdata}/share/zoneinfo LUA_PATH="$PWD/lua/?.lua;;" \
         lua ${./tests/date.lua}
       HOME=$TMPDIR RHIZOME_LUA="$PWD/lua" nvim --headless -u NORC -l ${./tests/links.lua}
+      # browse.lua types real keys into the tree browser (mini.pick) against a
+      # fake in-process server. `cquit` is only reached if the script throws;
+      # it quits by itself otherwise.
+      HOME=$TMPDIR nvim --headless -u NORC --cmd "set rtp^=$PWD,${pkgs.vimPlugins.mini-nvim}" \
+        -c "luafile ${./tests/browse.lua}" -c "cquit 1"
       runHook postCheck
     '';
     meta.description = "Neovim client for Trilium notes over ETAPI";

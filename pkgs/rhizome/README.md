@@ -225,13 +225,17 @@ before its first write, so recovery does not depend on rhizome being correct.
 
 ```vim
 lua require("rhizome").setup({ url = "https://trilium.example", token_cmd = { "pass", "trilium/etapi" } })
-:Rhizome           " pick a note
-:Rhizome <noteId>  " open one directly
-:RhizomeSearch <query>
-:Rhizome browse    " walk the note hierarchy one level at a time
-:Rhizome browse .  " ...starting at the current note's own children
-:Rhizome move      " move the current note to a different parent
+:Rhizome                " pick a note
+:Rhizome open <noteId>  " open one directly
+:Rhizome search <query>
+:Rhizome browse         " walk the tree: type, <Right> in, <Left> out, ? for keys
+:Rhizome browse .       " ...starting at the current note's own children
+:Rhizome move           " move the current note to a different parent
 ```
+
+`g?` in a note lists what can be typed there and every `:Rhizome` verb; `?` in
+the browser lists its keys. A note's window shows where the note lives
+(`Waystone > People > John Doe`) in its winbar.
 
 `:w` writes back. On a `blobId` mismatch you are asked before anything is
 overwritten. `:checkhealth rhizome` diagnoses configuration and connectivity.
@@ -242,37 +246,46 @@ extra plugin code.
 
 `:Rhizome pick`/`:Rhizome search` are flat, fuzzy-matched over every note's
 title and path -- fastest when you roughly know what you're looking for.
-`:Rhizome browse` is the complement: no query, just Trilium's own tree,
-picked one level at a time (`mini.pick` if present, else `vim.ui.select`,
-same as every other rhizome picker). Selecting a note with children drills
-into it; a leaf opens directly; `.` opens whatever you have drilled into
-without descending further; `..` retraces the path back out. A note cloned
-into more than one place is shown under every parent that has it, marked
-`(clone)` rather than picked arbitrarily -- Trilium's tree is a DAG, not a
-strict hierarchy, and the browser does not pretend otherwise. The trail is
-kept client-side rather than asking the server for "the parent", since that
-question has no single answer for a clone. `:Rhizome browse .` starts
-drilled into the current note's own children instead of root; `:Rhizome
-browse ..` starts at its siblings; `:Rhizome browse <noteId>` starts
-anywhere. `#archived` notes are hidden by default, matching Trilium's own
-tree, behind a "show archived" item rather than a separate toggle command.
+`:Rhizome browse` is the complement: Trilium's own tree, in one picker that
+stays open while you move through it (it needs `mini.pick`; the other
+pickers fall back to `vim.ui.select`). Typing filters the level you are in.
+
+| Key | Does |
+| --- | --- |
+| `<Right>` | go into the highlighted note |
+| `<Left>` | back out one level, onto the note you just left |
+| `<CR>` | open the highlighted note |
+| `?` | list every key |
+
+The last row of every level creates a note there from whatever you have
+typed, so creating is the same motion as navigating: go to where the note
+belongs, type its title, `<CR>`. `<Right>` on that row queues the title as a
+level instead, so a whole path can be typed before any of it exists --
+`Clients<Right>Acme<CR>` makes Clients and Acme under it, and nothing is
+created until that last `<CR>`. The footer shows where you are, queued
+levels marked `+`.
+
+A note cloned into more than one place is shown under every parent that has
+it, marked `(clone)` rather than picked arbitrarily -- Trilium's tree is a
+DAG, not a strict hierarchy, and the browser does not pretend otherwise. The
+trail is kept client-side rather than asking the server for "the parent",
+since that question has no single answer for a clone. `:Rhizome browse .`
+starts in the current note's own children instead of root; `:Rhizome browse
+..` starts at its siblings; `:Rhizome browse <noteId>` starts anywhere.
+`#archived` notes are hidden by default, matching Trilium's own tree; the
+footer counts them and `<M-a>` shows them.
 
 Every mutation -- `:Rhizome move`, `clone`, `unlink`, `delete`, `archive`,
-`unarchive`, plus creating a note -- acts on the current buffer's note and is
-also reachable without leaving `browse`: `<C-a>` under `mini.pick` opens an
-action menu for whichever row the cursor is on, a child or `.` (the note
-currently being browsed) itself, so acting on the level you're in needs no
-extra drilling. `vim.ui.select` has no notion of a key bound to the cursor,
-so it gets an ordinary "act on a note..." item instead, offered only when
-`mini.pick` isn't available -- under `mini.pick`, `<C-a>` already covers the
-same ground without a permanent extra row in the list. "new child note..."
-lives in the action menu for the same reason; the one exception is a
-root-level "new top-level note" item, since there is no `.` row at the top
-to act on. `move`/`clone` reuse `browse` itself to pick a destination --
-drilling to where a note belongs is the same motion as drilling to read it.
-`move`/`unlink` ask which parent to act relative to only when the note is a
-clone with more than one; a single parent is used without asking. `delete`
-removes a note everywhere (every clone at once) and does not prompt -- it is
+`unarchive` -- acts on the current buffer's note, and each also has a key in
+the browser that acts on the highlighted note and returns to the same level:
+`<C-r>` rename, `<C-o>` move, `<C-y>` clone, `<C-x>` unlink from this parent,
+`<C-a>` archive or unarchive, `<C-d>` delete. `move`/`clone` reuse `browse`
+itself to pick a destination -- its first row is "move here", and `<CR>` on
+any other row picks that note. `move`/`unlink` ask which parent to act
+relative to only when the note is a clone with more than one; a single
+parent is used without asking. `delete` removes a note everywhere (every
+clone at once). `:Rhizome delete` does not prompt; `<C-d>` in the browser
+does, being one slip from the scroll keys. Either way it is
 soft on Trilium's side (`:Rhizome reindex` will not bring it back, but
 Trilium's own trash/undelete will, until erase runs). `unlink` refuses
 instead of prompting when it would remove a note's last placement, since
@@ -422,12 +435,33 @@ that field using its own matcher, not the server's -- measured directly
 against blink's matcher, this is the one shape that lets a full-path query
 actually match: a title-first breadcrumb puts the path out of order, and a
 plain title alone is invisible to any query that also names a path segment.
-Multi-token path search with a literal space ("work proj alpha") only works
-in a picker (`:Rhizome notes`, or the "Search all notes..." item at the
-bottom of the `[[` menu) rather than inline, because blink.cmp closes its
-own completion popup on a space regardless of `filterText`.
+A query can also contain spaces (`[[john doe`): the server lists a space as a
+trigger character, and the nixvim module tells blink.cmp to honour it inside
+an unclosed `[[` (`blink_blocked_trigger_characters`) and to silence its
+other sources while a link is being typed (`typing_link`), since those match
+only the last word and would outrank the note. `:Rhizome notes` is the same
+search in a picker.
 
-`:Rhizome` with no query, `:Rhizome search`/`:RhizomeSearch` with a query, and
+The same menu does three more things:
+
+- **Days.** A phrase that reads as a date -- `[[tomorrow`, `[[next friday`,
+  `[[nov 20`, `[[3 days from now`, `[[in 2 weeks` -- offers that day's note.
+  Trilium's own journal notes (days, weeks, months, years) are left out of
+  the search itself, so they do not crowd it; notes filed under a day are
+  ordinary notes and still found.
+- **Creating.** The last item, "+ Create '...' under this note", makes a
+  child of the note being edited with the typed text as its title and links
+  it. It is not offered when a note with exactly that title matched. A
+  `[[New Idea]]` typed by hand gets the same thing as a code action.
+- **Mentions.** `@name` opens the same menu, so a person or a tag note can be
+  mentioned inline and found again through backlinks; a bare `@` lists
+  today, yesterday and tomorrow.
+
+Nothing is created by browsing the menu, only by accepting an item. A code
+action on an existing link, "Point link at another note...", repoints that
+one link.
+
+`:Rhizome` with no query, `:Rhizome search` with a query, and
 `pick`/`insert_link` in Lua all read from the same local index rather than
 hitting Trilium on every keystroke. A bare `:Rhizome` opens the picker over
 the whole index and lets it fuzzy-filter live, the same as `:Rhizome notes`;
@@ -487,4 +521,4 @@ One rough edge remains upstream: a title the buffer does not hold -- a bare
 text, and `linebreak` does not apply inside that, so such a title can wrap
 mid-word.
 
-Not yet built: a raw/parsed toggle and note deletion.
+Not yet built: a raw/parsed toggle.

@@ -3,6 +3,8 @@
 //! Kept apart from the server itself because these are the parts that can be
 //! tested without a Trilium instance to talk to.
 
+use chrono::{NaiveDate, NaiveDateTime};
+
 use crate::meta::Kind;
 
 /// A `[[noteId|Title]]` reference found in buffer text.
@@ -173,6 +175,25 @@ pub fn at_prefix(text: &str, offset: usize) -> Option<(usize, &str)> {
         return None;
     }
     Some((at, typed))
+}
+
+/// The day a phrase like "3 days from now", "next friday" or "nov 20" names,
+/// relative to `now`.
+///
+/// fuzzydate reads a bare number or a clock time ("3", "noon", "one") as a
+/// time today, which would turn ordinary note titles into date suggestions.
+/// A phrase about days leaves the time of day alone ("today", or "thursday"
+/// on a Thursday, come back as `now` exactly), so a result that lands on
+/// today at some other time was a clock time, and is not a date.
+pub fn natural_date(phrase: &str, now: NaiveDateTime) -> Option<NaiveDate> {
+    let phrase = phrase.trim().to_lowercase();
+    // fuzzydate knows "3 days from now" but not "in 3 days".
+    let phrase = match phrase.strip_prefix("in ") {
+        Some(rest) => format!("{rest} from now"),
+        None => phrase,
+    };
+    let parsed = fuzzydate::parse_relative_to(&phrase, now).ok()?;
+    (parsed.date() != now.date() || parsed.time() == now.time()).then_some(parsed.date())
 }
 
 /// Where a cursor sits in the metadata pop-out's YAML, for completion.
@@ -450,6 +471,48 @@ pub fn meta_token_at(text: &str, offset: usize) -> Option<MetaToken> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn natural_date_reads_phrases_but_not_ordinary_titles() {
+        // A Thursday.
+        let now = NaiveDate::from_ymd_opt(2026, 11, 26)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        let day = |phrase| natural_date(phrase, now).map(|d| d.to_string());
+        for (phrase, want) in [
+            ("3 days from now", "2026-11-29"),
+            ("in 3 days", "2026-11-29"),
+            ("In 2 weeks ", "2026-12-10"),
+            ("tomorrow", "2026-11-27"),
+            ("today", "2026-11-26"),
+            ("thursday", "2026-11-26"),
+            ("Friday", "2026-11-27"),
+            ("next friday", "2026-12-04"),
+            ("nov 20", "2026-11-20"),
+            ("2026-11-20", "2026-11-20"),
+        ] {
+            assert_eq!(day(phrase).as_deref(), Some(want), "{phrase}");
+        }
+        for title in [
+            "",
+            "3",
+            "12",
+            "one",
+            "noon",
+            "5pm",
+            "an hour ago",
+            "10:30",
+            "May",
+            "John Doe",
+            "Friday Review",
+            "in",
+            "in the garden",
+            "é",
+        ] {
+            assert_eq!(day(title), None, "{title}");
+        }
+    }
 
     #[test]
     fn finds_wiki_links_with_and_without_titles() {

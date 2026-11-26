@@ -15,7 +15,9 @@ authors = ["knoff"]
 [workspace.dependencies]
 anyhow = "1"
 blake3 = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive", "env"] }
+fuzzydate = "0.4"
 html5ever = "0.39"
 markup5ever_rcdom = "0.39"
 marked-yaml = "0.8"
