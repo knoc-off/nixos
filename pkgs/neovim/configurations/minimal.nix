@@ -54,6 +54,12 @@
 
     ../plugins/rhizome/module.nix
     {
+      whichKeyGroups = [
+        {
+          __unkeyed = "<leader>n";
+          group = "Notes";
+        }
+      ];
       plugins.rhizome = {
         enable = true;
         url = "https://notes.niko.ink";

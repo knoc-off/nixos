@@ -18,6 +18,57 @@ let
     ;
 
   cfg = config.plugins.rhizome;
+
+  # Default keymaps: option name -> default key, what it runs, and what it is
+  # for. An action ending in a space leaves the command line open for an
+  # argument.
+  keymapSpecs = {
+    pick = {
+      key = "<leader>nn";
+      action = "<cmd>Rhizome<cr>";
+      desc = "pick a note";
+    };
+    search = {
+      key = "<leader>ns";
+      action = ":Rhizome search ";
+      desc = "search notes";
+    };
+    browse = {
+      key = "<leader>nb";
+      action = "<cmd>Rhizome browse<cr>";
+      desc = "browse the tree";
+    };
+    today = {
+      key = "<leader>nt";
+      action = "<cmd>Rhizome today<cr>";
+      desc = "today's note";
+    };
+    inbox = {
+      key = "<leader>ni";
+      action = "<cmd>Rhizome inbox<cr>";
+      desc = "today's inbox";
+    };
+    new = {
+      key = "<leader>nN";
+      action = ":Rhizome new ";
+      desc = "new note in the inbox";
+    };
+    child = {
+      key = "<leader>nc";
+      action = ":Rhizome child ";
+      desc = "new child of this note";
+    };
+    metadata = {
+      key = "<leader>nm";
+      action = "<cmd>Rhizome meta<cr>";
+      desc = "note metadata";
+    };
+    actions = {
+      key = "<leader>na";
+      action = "<cmd>Rhizome actions<cr>";
+      desc = "all actions";
+    };
+  };
 in
 {
   options.plugins.rhizome = {
@@ -109,35 +160,20 @@ in
       '';
     };
 
+    # One option per entry of `keymapSpecs`, e.g. `keymaps.browse`.
     keymaps = {
       enable = mkEnableOption "default rhizome keymaps" // {
         default = true;
       };
-
-      pick = mkOption {
+    }
+    // lib.mapAttrs (
+      _: spec:
+      mkOption {
         type = types.nullOr types.str;
-        default = "<leader>nn";
-        description = "Open the note picker. Null to skip.";
-      };
-
-      search = mkOption {
-        type = types.nullOr types.str;
-        default = "<leader>ns";
-        description = "Search notes by query. Null to skip.";
-      };
-
-      metadata = mkOption {
-        type = types.nullOr types.str;
-        default = "<leader>nm";
-        description = "Show the current note's metadata. Null to skip.";
-      };
-
-      actions = mkOption {
-        type = types.nullOr types.str;
-        default = "<leader>na";
-        description = "Browse and run rhizome actions. Null to skip.";
-      };
-    };
+        default = spec.key;
+        description = "Key for: ${spec.desc}. Null to skip.";
+      }
+    ) keymapSpecs;
   };
 
   config = mkIf cfg.enable {
@@ -167,31 +203,39 @@ in
         })
       '';
 
+    # What typing a link needs from blink.cmp, when that is the completion
+    # plugin. Both hooks are no-ops outside a note; see `typing_link` and
+    # `blink_blocked_trigger_characters` in the plugin for the why.
+    plugins.blink-cmp.settings = mkIf config.plugins.blink-cmp.enable {
+      # Keep the menu open across a space inside `[[`, so `[[john doe` and
+      # `[[3 days from now` complete as one query.
+      completion.trigger.show_on_blocked_trigger_characters = lib.nixvim.mkRaw "function() return require('rhizome').blink_blocked_trigger_characters() end";
+      # Only notes while a link is being typed: the other sources match just
+      # the last word and outrank the note the whole query names.
+      sources.providers =
+        lib.genAttrs
+          [
+            "snippets"
+            "buffer"
+            "path"
+          ]
+          (_: {
+            enabled = lib.nixvim.mkRaw "function() return not require('rhizome').typing_link() end";
+          });
+    };
+
     keymaps = lib.optionals cfg.keymaps.enable (
-      lib.optional (cfg.keymaps.pick != null) {
-        mode = "n";
-        key = cfg.keymaps.pick;
-        action = "<cmd>Rhizome<cr>";
-        options.desc = "Trilium: pick a note";
-      }
-      ++ lib.optional (cfg.keymaps.search != null) {
-        mode = "n";
-        key = cfg.keymaps.search;
-        action = ":Rhizome search ";
-        options.desc = "Trilium: search notes";
-      }
-      ++ lib.optional (cfg.keymaps.metadata != null) {
-        mode = "n";
-        key = cfg.keymaps.metadata;
-        action = "<cmd>Rhizome meta<cr>";
-        options.desc = "Trilium: note metadata";
-      }
-      ++ lib.optional (cfg.keymaps.actions != null) {
-        mode = "n";
-        key = cfg.keymaps.actions;
-        action = "<cmd>Rhizome actions<cr>";
-        options.desc = "Trilium: browse actions";
-      }
+      lib.concatLists (
+        lib.mapAttrsToList (
+          name: spec:
+          lib.optional (cfg.keymaps.${name} != null) {
+            mode = "n";
+            key = cfg.keymaps.${name};
+            inherit (spec) action;
+            options.desc = "Trilium: ${spec.desc}";
+          }
+        ) keymapSpecs
+      )
     );
   };
 }

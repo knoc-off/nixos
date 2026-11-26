@@ -236,8 +236,10 @@
         "Workspace symbols"
       )
 
-      # New buffer + immediately start a scoped file picker.
-      (mk "<leader>n"
+      # New buffer + immediately start a scoped file picker. Under <leader>f
+      # rather than a bare <leader>n: that is the Notes prefix (rhizome), and
+      # a key that is also a prefix has to wait out 'timeoutlen' every time.
+      (mk "<leader>fn"
         "vim.cmd('enew'); require('mini.pick').builtin.files({}, { source = { cwd = _G.PickScope.get() } })"
         "New buffer + find files"
       )
