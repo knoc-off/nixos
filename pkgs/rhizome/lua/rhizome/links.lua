@@ -146,31 +146,17 @@ end
 ---   virtual text, which is the only way to show text the buffer doesn't
 ---   contain.
 ---
---- The split exists for `'wrap'`. Concealed cells still occupy layout columns
---- (neovim/neovim#14409, inherited from vim/vim#260), so hiding the link never
---- buys back width -- but inline virtual text *adds* its own width on top of
---- the concealed span it replaces. Measured on 0.12.5, for a line holding two
---- links whose stored titles are current, the minimum window width to keep it
---- on one screen row:
+--- The split exists for `'linebreak'`, which does not apply inside inline
+--- virtual text: a title drawn that way is cut wherever the window edge falls
+--- (`Fir|st Note`), while a title left as buffer text wraps at word
+--- boundaries. So keep the split even though width no longer needs it.
 ---
----     raw text, no marks .................. raw width
----     conceal-only (this fast path) ....... raw width
----     conceal + inline virt_text .......... raw width + both titles
----
---- So the fast path costs nothing beyond the conceal bug itself, while the
---- virt_text path made every link pay twice and wrapped lines that had room.
---- `tests/links.lua` asserts exactly this. `virt_text_pos = "overlay"` also
---- avoids the extra width, but it overwrites the text following a link rather
---- than displacing it, so it is not an option.
----
---- TODO: drop this split and always use the virt_text path once conceal-aware
---- `'wrap'` lands (neovim/neovim#40897, milestoned for 0.13) and the pinned
---- neovim is new enough -- then the fast path saves nothing and the stale-text
---- window below goes away.
---- TODO: drop this split and always use the virt_text path once conceal-aware
---- `'wrap'` lands (neovim/neovim#40897, milestoned for 0.13) and the pinned
---- neovim is new enough -- then the fast path saves nothing and the stale-text
---- window below goes away.
+--- Both paths wrap at the visible width only with conceal-aware `'wrap'`
+--- (neovim/neovim#42370, 0.13). Before it, concealed cells still took layout
+--- columns and the virtual text added its own on top, so a line of links
+--- wrapped long before its visible text needed to. `tests/links.lua` asserts
+--- both properties. `virt_text_pos = "overlay"` is not an option: it
+--- overwrites the text following a link rather than displacing it.
 local function place(bufnr, by_line, cache, only_ids)
   local missing, seen_missing = {}, {}
   for lnum, links in pairs(by_line) do

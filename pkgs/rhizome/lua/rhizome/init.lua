@@ -47,16 +47,12 @@ local defaults = {
   --- Render `[[noteId|Title]]` links with their live title instead of
   --- whatever text is stored in the link (which Trilium itself ignores).
   ---
-  --- Off by default: showing the title means concealing the link syntax, and
-  --- `conceallevel` is window-global, so it also conceals every other markdown
-  --- construct in the note. Concealed cells still occupy layout columns
-  --- (neovim/neovim#14409), so with `soft_wrap` a line of links also wraps
-  --- earlier than its visible text needs.
-  ---
-  --- TODO: default back to `true` once conceal-aware `'wrap'` lands
-  --- (neovim/neovim#40897, milestoned for 0.13). Everything it gates --
-  --- `rhizome.links` and the window options below -- is still here.
-  link_titles = false,
+  --- Showing the title means concealing the link syntax, and `conceallevel`
+  --- is window-global, so this also conceals every other markdown construct
+  --- in the note. Needs conceal-aware `'wrap'` (neovim/neovim#42370, 0.13):
+  --- on older builds concealed cells still take layout columns, so with
+  --- `soft_wrap` a line of links wraps earlier than its visible text needs.
+  link_titles = true,
   --- Where a note opens when the triggering command carries no explicit
   --- `:split`/`:vsplit`/`:tab` modifier of its own: "current" (switch the
   --- current window's buffer -- the note becomes a listed buffer, so it

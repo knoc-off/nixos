@@ -1,6 +1,7 @@
 {
   vimUtils,
   fetchFromGitHub,
+  inputs,
 }:
 {
   overlay = self: super: {
@@ -12,6 +13,7 @@
     # whole rather than as a bare plugin derivation.
     rhizome = import ../rhizome {
       inherit (super) lib;
+      inherit inputs;
       pkgs = super;
     };
   };

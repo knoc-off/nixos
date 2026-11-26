@@ -11,7 +11,7 @@ let
   inherit (myLib) color-lib math rustAnalyzerSettings;
   theme = import ../../theme.nix { inherit lib color-lib; };
 
-  neovim-plugins = import ./plugins-overlay.nix { inherit vimUtils fetchFromGitHub; };
+  neovim-plugins = import ./plugins-overlay.nix { inherit vimUtils fetchFromGitHub inputs; };
 
   customPkgs = import inputs.nixpkgs-unstable {
     system = pkgs.stdenv.hostPlatform.system;

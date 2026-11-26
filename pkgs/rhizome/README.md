@@ -475,14 +475,16 @@ after its marker rather than under the bullet, and sets the conform.nvim
 note alone (see the formatter caveat above). Turn it off if you manage these
 options yourself.
 
-One rough edge is not rhizome's to fix: with `link_titles` on, a `[[id|Title]]`
-link renders its title as inline virtual text over concealed source, and
-Neovim's soft-wrap does not account for inline virtual text width
-([neovim/neovim#41227](https://github.com/neovim/neovim/issues/41227)) or
-conceal width ([neovim/neovim#14409](https://github.com/neovim/neovim/issues/14409))
-when deciding where to break. A line containing a rendered link can therefore
-wrap at an odd spot or mid-word despite `linebreak`. This is upstream and
-affects any plugin combining inline virtual text with `wrap`; there is nothing
-to change on this side until those land.
+`link_titles` (on by default) renders a `[[id|Title]]` link as its live title
+by concealing the link syntax around it. It needs a Neovim with conceal-aware
+`'wrap'` ([neovim/neovim#42370](https://github.com/neovim/neovim/pull/42370),
+0.13 nightlies from 2026-10-31). On older builds the concealed source still
+takes layout columns, so a line of links wraps earlier than its visible text
+needs; set `link_titles = false` there.
+
+One rough edge remains upstream: a title the buffer does not hold -- a bare
+`[[id]]`, or a note renamed since the last sync -- is drawn as inline virtual
+text, and `linebreak` does not apply inside that, so such a title can wrap
+mid-word.
 
 Not yet built: a raw/parsed toggle and note deletion.

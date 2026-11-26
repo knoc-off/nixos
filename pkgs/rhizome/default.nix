@@ -8,6 +8,7 @@
 {
   lib,
   pkgs,
+  inputs,
   ...
 }:
 let
@@ -78,10 +79,13 @@ let
     # lands on screen -- that concealed links render as titles, and that a
     # line of them still fits in the width its visible text needs. It runs
     # under headless neovim against a seeded title cache, no server.
+    #
+    # The nightly, as the nixvim config runs: wrapping at the visible width
+    # needs conceal-aware 'wrap' (neovim/neovim#42370), which 0.12 lacks.
     doCheck = true;
     nativeCheckInputs = [
       pkgs.lua
-      pkgs.neovim-unwrapped
+      inputs.neovim-nightly-overlay.packages.${pkgs.stdenv.hostPlatform.system}.default
     ];
     checkPhase = ''
       runHook preCheck

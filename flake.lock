@@ -302,11 +302,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1790898470,
-        "narHash": "sha256-zTwuwezD0w3hpga6a6P8emidzAZFyWqlNeRBlpWOOl8=",
+        "lastModified": 1793576659,
+        "narHash": "sha256-V1h85lUaJBQoHFrB2vpXZOE0Ju1MYSnIpsehoVZYlDo=",
         "owner": "hercules-ci",
         "repo": "flake-parts",
-        "rev": "024633cd702b10285db5cb19b40ad48d2399ba60",
+        "rev": "ea2630b7470978622c7689a1ff75d2b389175399",
         "type": "github"
       },
       "original": {
@@ -561,11 +561,11 @@
         "nixpkgs-tools": "nixpkgs-tools"
       },
       "locked": {
-        "lastModified": 1795351229,
-        "narHash": "sha256-ifzAWvbKnIO1wM1GvkV6oQ3JgMfLqR2iyRN3dNWTaQM=",
+        "lastModified": 1795724748,
+        "narHash": "sha256-XeOJ7/xNd6DSQB0KLOwC9BFErVKfLjX7UcISDcqqZco=",
         "owner": "knoc-off",
         "repo": "minecraft-modpack",
-        "rev": "c1016d19c14ff709a0efa6af22f0566ecc1e91dd",
+        "rev": "f2f067962ff0a19cada8e078787d16e1efd472a4",
         "type": "github"
       },
       "original": {
@@ -599,11 +599,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1792972973,
-        "narHash": "sha256-LdddBAUoEJGobLemLpEU7d7Mo8tfXIbh/g17b9wQRH4=",
+        "lastModified": 1795651354,
+        "narHash": "sha256-mS2NN60LGMruNQcnQGktboIOSASf7jmFDzUf1cEpnP4=",
         "owner": "nix-community",
         "repo": "neovim-nightly-overlay",
-        "rev": "287a6b2b5ca3a5a6fbe149218e783f222752884e",
+        "rev": "13cb0050984b90b6bb61d9f88688dd9c86fb164d",
         "type": "github"
       },
       "original": {
@@ -615,11 +615,11 @@
     "neovim-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1792940821,
-        "narHash": "sha256-q5QMRHbp34royTBqo3SzPytLSO2xYFvxJ9pWwinCjnA=",
+        "lastModified": 1795641530,
+        "narHash": "sha256-UuDgoW8jlgqTH/zvu+MrlCojqQAybOVEIBTlUudGZ7U=",
         "owner": "neovim",
         "repo": "neovim",
-        "rev": "80ae7e336f97e169bb3d3e7172998a65336472a1",
+        "rev": "ffbd283ed50a733f1180eafa249f66387f8ddab8",
         "type": "github"
       },
       "original": {
@@ -1199,11 +1199,11 @@
         "ponytail": "ponytail"
       },
       "locked": {
-        "lastModified": 1795352758,
-        "narHash": "sha256-4ALNKfybVQ6fDt5DcyinfVJcYClnFYBf0v/ZIJxAwhc=",
+        "lastModified": 1795728462,
+        "narHash": "sha256-CvWV2rohb9vMXgUczTQUWSMZ77j1opT3K4wxDKcGtY8=",
         "ref": "refs/heads/main",
-        "rev": "013c6ba06a313625b58528c97a0df3c8e1ac76e9",
-        "revCount": 125,
+        "rev": "531e5759a7f49e46c7fbe68808c59e4be540b094",
+        "revCount": 145,
         "type": "git",
         "url": "ssh://git@github.com/knoc-off/private-inputs"
       },

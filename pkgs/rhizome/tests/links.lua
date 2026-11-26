@@ -13,15 +13,13 @@
 ---
 --- 1. The rendered line reads as titles, with the `[[id|` scaffolding gone and
 ---    the text after a link intact.
---- 2. A line of links fits on one screen row without paying for the titles
----    twice. This is what regressed: inline virt_text added its own width on
----    top of the concealed span it replaced, so lines wrapped early.
+--- 2. A line of links wraps at its visible width. Before conceal-aware `'wrap'`
+---    (neovim/neovim#42370, 0.13) the concealed span and the inline virt_text
+---    replacing it both took layout columns, so lines wrapped early. This
+---    fails on an older Neovim, which is why the nix check runs the nightly.
 ---
 --- Widths are derived from the fixture rather than hardcoded, so the numbers
---- stay correct if the fixture changes. `RAW_WIDTH` is the floor only because
---- concealed cells still occupy layout columns (neovim/neovim#14409); if that
---- is fixed upstream (neovim/neovim#40897) the floor drops to the visible
---- width and this assertion needs revisiting -- see the TODO in links.lua.
+--- stay correct if the fixture changes.
 
 --- Load the module under test *by path*, not by `require`. Neovim resolves
 --- `require("rhizome.links")` through its runtime path, which in a session with
@@ -100,33 +98,26 @@ local ONE, TWO = "First Note", "Second Note"
 local LINE = "- links to [[noteAAAAAAAA|" .. ONE .. "]] and [[noteBBBBBBBB|" .. TWO .. "]]"
 local FRESH = { noteAAAAAAAA = ONE, noteBBBBBBBB = TWO }
 local VISIBLE = "- links to " .. ONE .. " and " .. TWO
-local RAW_WIDTH = #LINE -- the floor imposed by #14409
-local VIRT_WIDTH = RAW_WIDTH + #ONE + #TWO -- what the old unconditional path cost
 
 eq(render(LINE, FRESH, 120), VISIBLE, "stored titles current: renders as titles")
 
--- The regression: placing the titles must not cost width on top of the
--- concealed spans they stand in for.
-eq(fit_width(LINE, FRESH), RAW_WIDTH, "stored titles current: no width beyond the conceal floor")
+-- The regression: neither the concealed link source nor the title drawn over
+-- it may cost width beyond what is visible.
+eq(fit_width(LINE, FRESH), #VISIBLE, "stored titles current: wraps at the visible width")
 
--- Guard against the assertion above going vacuous: it is only meaningful
--- while the conceal floor is genuinely cheaper than the virt_text path.
-if RAW_WIDTH >= VIRT_WIDTH then
-  failures = failures + 1
-  print("FAIL width assertion is vacuous: fixture has no titles to save")
-end
+-- A current title wraps as a whole word. `linebreak` does not apply inside
+-- inline virt_text, which is why such a title is left as buffer text.
+eq(render(LINE, FRESH, #"- links to Fir"), "- links to", "stored titles current: title not split mid-word")
 
 -- ---------------------------------------------------------------------------
 -- Stale stored title: the buffer says one thing, the server another. The live
--- title must win, even though showing it costs width.
+-- title must win, and the line wraps at the width of what is shown.
 -- ---------------------------------------------------------------------------
 
 local RENAMED = { noteAAAAAAAA = "Renamed Note", noteBBBBBBBB = TWO }
-eq(
-  render(LINE, RENAMED, 140),
-  "- links to Renamed Note and " .. TWO,
-  "stale stored title: live title wins"
-)
+local RENAMED_VISIBLE = "- links to Renamed Note and " .. TWO
+eq(render(LINE, RENAMED, 140), RENAMED_VISIBLE, "stale stored title: live title wins")
+eq(fit_width(LINE, RENAMED), #RENAMED_VISIBLE, "stale stored title: wraps at the visible width")
 
 -- ---------------------------------------------------------------------------
 -- A link with no stored title at all has nothing to fall back on, so it must
@@ -158,10 +149,10 @@ eq(
 )
 
 -- ---------------------------------------------------------------------------
--- Concealing off (`link_titles = false`, the current default). `virt_text` is
--- drawn whatever `conceallevel` says, but the `conceal` hiding the text it
--- replaces is not -- so the stale-title path must draw nothing at all here,
--- or the line renders as `Renamed Note[[id|Stored Title]]`.
+-- Concealing off (`link_titles = false`). `virt_text` is drawn whatever
+-- `conceallevel` says, but the `conceal` hiding the text it replaces is not --
+-- so the stale-title path must draw nothing at all here, or the line renders
+-- as `Renamed Note[[id|Stored Title]]`.
 -- ---------------------------------------------------------------------------
 
 eq(render(LINE, FRESH, 140, 0), LINE, "conceal off: fresh titles render as raw text")
