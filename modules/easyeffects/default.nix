@@ -156,10 +156,14 @@
                     inherit type;
                   };
                 bands = {
+                  # Upstream has q = 4.36. LSP's RLC hi-pass uses (1 + q) / 2 as the
+                  # real Q, so that is a +8.65 dB resonance at 85 Hz (measured),
+                  # which clips at the sink: the volume knob is the codec's
+                  # hardware mixer, downstream of the float -> S32 conversion.
                   band0 = mkBand {
                     freq = 80.0;
                     gain = 0.0;
-                    q = 4.36;
+                    q = 0.707;
                     type = "Hi-pass";
                   };
                   band1 = mkBand {
@@ -196,7 +200,8 @@
               {
                 balance = 0.0;
                 bypass = false;
-                "input-gain" = 0.0;
+                # Headroom for band3, which still peaks at +4.2 dB around 2 kHz.
+                "input-gain" = -4.5;
                 left = bands;
                 right = bands;
                 mode = "IIR";

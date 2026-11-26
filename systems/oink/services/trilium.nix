@@ -9,8 +9,7 @@ let
 in
 {
   services.trilium-server = {
-    # Flaky. waiting for upstream fix
-    enable = false;
+    enable = true;
     package = upkgs.trilium-server;
   };
 
