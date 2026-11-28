@@ -1375,6 +1375,13 @@ mod tests {
         }
         assert_eq!(rig.state(living), "auto");
 
+        // HA's slider moves the sun: at sunrise, dim and warm.
+        rig.send("mqtt-auto/lights/bright-daylight", json!(0));
+        let dawn = showing(&rig, living, "light");
+        assert!(dawn.brightness < 100, "{dawn:?}");
+        assert_eq!(dawn.color_temp, Some(454));
+        rig.send("mqtt-auto/lights/bright-daylight", json!(50));
+
         // Bedtime ends it.
         rig.send("zigbee2mqtt/bedroom_button/action", json!("single"));
         assert_eq!(rig.state(living), "night");
@@ -1383,6 +1390,24 @@ mod tests {
         rig.send("lights/house/set", json!("bright"));
         assert_eq!(rig.state(living), "auto");
         assert!(showing(&rig, living, "light").brightness >= 190);
+    }
+
+    #[test]
+    fn with_hue_follow_off_the_lights_show_the_colour_ha_sets() {
+        let Some(mut rig) = house_at("2026-01-10T12:00:00+01:00") else {
+            return;
+        };
+        let living = 2;
+        rig.presence("livingroom_presence", true);
+        // Around noon: the sun's cool end.
+        assert!(showing(&rig, living, "light").color_temp < Some(260));
+        rig.send("mqtt-auto/color-temp-cycle/enabled", json!(false));
+        assert_eq!(showing(&rig, living, "light").color_temp, Some(370));
+        rig.send("mqtt-auto/lights/color-temp", json!(3000));
+        assert_eq!(showing(&rig, living, "light").color_temp, Some(333));
+        // Bright too.
+        rig.send("lights/house/set", json!("bright"));
+        assert_eq!(showing(&rig, living, "light").color_temp, Some(333));
     }
 
     #[test]

@@ -10,7 +10,9 @@
 //!   - `setting(topic, default)` -> a getter for a retained value HA sets,
 //!     parsed as the default's type. Top level only.
 //!   - `sun.level{ min, max, gamma, invert }` -> brightness for now,
-//!     `sun.ct{ warm, cool }` -> mireds, `sun.daylight()` -> 0..1.
+//!     `sun.ct{ warm, cool }` -> mireds, `sun.daylight()` -> 0..1. Each
+//!     takes `at` (`sun.daylight(at)`): a point in today's daylight, 0 =
+//!     sunrise to 1 = sunset, to answer for instead of now.
 //!   - `clock()` -> local time of day in hours (13.5 = 13:30).
 //!   - `log(...)`.
 //!
@@ -22,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use chrono::{DateTime, FixedOffset, Timelike};
+use chrono::{DateTime, FixedOffset, Timelike, Utc};
 use mlua::{
     Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, RegistryKey, StdLib, Table, Value,
     Variadic, VmState,
@@ -774,7 +776,7 @@ fn install(lua: &Lua, lights: &[(String, String, bool)]) -> mlua::Result<()> {
             if let Some(t) = &opts {
                 for pair in t.pairs::<String, Value>() {
                     let (k, _) = pair?;
-                    if !["min", "max", "gamma", "invert"].contains(&k.as_str()) {
+                    if !["min", "max", "gamma", "invert", "at"].contains(&k.as_str()) {
                         return Err(mlua::Error::runtime(format!(
                             "sun.level: unknown option {k:?}"
                         )));
@@ -790,7 +792,7 @@ fn install(lua: &Lua, lights: &[(String, String, bool)]) -> mlua::Result<()> {
                 .as_ref()
                 .map_or(Ok(None), |t| t.get("invert"))?
                 .unwrap_or(false);
-            let raw = daylight(lua)?;
+            let raw = daylight(lua, get("at")?)?;
             let frac = if invert { 1.0 - raw } else { raw };
             Ok(curves::brightness_254(
                 min,
@@ -807,12 +809,16 @@ fn install(lua: &Lua, lights: &[(String, String, bool)]) -> mlua::Result<()> {
                 Ok(v.unwrap_or(d).clamp(100.0, 1000.0) as u16)
             };
             let (warm, cool) = (get("warm", 454.0)?, get("cool", 250.0)?);
+            let at: Option<f64> = opts.as_ref().map_or(Ok(None), |t| t.get("at"))?;
             let e = env(lua)?;
-            let progress = sun::day_progress(e.latitude, e.longitude, e.wall);
+            let progress = at.or_else(|| sun::day_progress(e.latitude, e.longitude, e.wall));
             Ok(curves::color_temp(progress, warm, cool))
         })?,
     )?;
-    sun_table.set("daylight", lua.create_function(|lua, ()| daylight(lua))?)?;
+    sun_table.set(
+        "daylight",
+        lua.create_function(|lua, at: Option<f64>| daylight(lua, at))?,
+    )?;
     g.set("sun", sun_table)?;
 
     g.set(
@@ -836,9 +842,14 @@ fn install(lua: &Lua, lights: &[(String, String, bool)]) -> mlua::Result<()> {
     Ok(())
 }
 
-fn daylight(lua: &Lua) -> mlua::Result<f64> {
+/// Now, or `at` through today's daylight (see [`sun::at_progress`]).
+fn daylight(lua: &Lua, at: Option<f64>) -> mlua::Result<f64> {
     let e = env(lua)?;
-    Ok(sun::daylight_fraction(e.latitude, e.longitude, e.wall))
+    let when = match at {
+        Some(p) => sun::at_progress(e.latitude, e.longitude, e.wall, p),
+        None => e.wall.with_timezone(&Utc),
+    };
+    Ok(sun::daylight_fraction(e.latitude, e.longitude, when))
 }
 
 #[cfg(test)]

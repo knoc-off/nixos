@@ -97,6 +97,21 @@ pub fn day_progress<Tz: TimeZone>(lat: f64, lon: f64, dt: DateTime<Tz>) -> Optio
     Some((now - rise).num_seconds() as f64 / (set - rise).num_seconds() as f64)
 }
 
+/// The instant `progress` through `dt`'s daylight: 0.0 is sunrise, 1.0
+/// sunset. The inverse of [`day_progress`].
+pub fn at_progress<Tz: TimeZone>(
+    lat: f64,
+    lon: f64,
+    dt: DateTime<Tz>,
+    progress: f64,
+) -> DateTime<Utc> {
+    let date = dt.with_timezone(&Utc).date_naive();
+    let rise = sunrise(lat, lon, date, Utc);
+    let set = sunset(lat, lon, date, Utc);
+    let secs = (set - rise).num_seconds() as f64 * progress.clamp(0.0, 1.0);
+    rise + Duration::seconds(secs as i64)
+}
+
 /// Equation of time (minutes) and solar declination (radians).
 fn solar_params(gamma: f64) -> (f64, f64) {
     let eqtime = 229.18
@@ -154,6 +169,18 @@ mod tests {
     // accordingly relative to local-time intuition.
     const BERLIN_LAT: f64 = 52.52;
     const BERLIN_LON: f64 = 13.405;
+
+    #[test]
+    fn at_progress_runs_from_sunrise_over_noon_to_sunset() {
+        let day = NaiveDate::from_ymd_opt(2026, 1, 10).unwrap();
+        let any = day.and_hms_opt(22, 0, 0).unwrap().and_utc();
+        let at = |p| at_progress(BERLIN_LAT, BERLIN_LON, any, p);
+        assert_eq!(at(0.0), sunrise(BERLIN_LAT, BERLIN_LON, day, Utc));
+        assert_eq!(at(1.0), sunset(BERLIN_LAT, BERLIN_LON, day, Utc));
+        assert!(daylight_fraction(BERLIN_LAT, BERLIN_LON, at(0.5)) > 0.99);
+        let p = day_progress(BERLIN_LAT, BERLIN_LON, at(0.25)).unwrap();
+        assert!((p - 0.25).abs() < 0.001, "{p}");
+    }
 
     #[test]
     fn berlin_summer_sunrise_is_reasonable() {

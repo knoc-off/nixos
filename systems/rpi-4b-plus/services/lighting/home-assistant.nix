@@ -103,7 +103,40 @@ let
       default = 15;
     }
   ];
-  knobs = builtins.concatMap lightKnobs lights ++ builtins.concatMap plugKnobs plugs;
+  houseKnob = topic: default: entity: {
+    inherit default;
+    entity = entity // {
+      command_topic = topic;
+      state_topic = topic;
+      retain = true;
+      mode = "slider";
+    };
+  };
+  houseKnobs = [
+    # Where the sun stands while the house is "bright": 0 sunrise, 50 noon,
+    # 100 sunset.
+    (houseKnob "mqtt-auto/lights/bright-daylight" 50 {
+      unique_id = "lights_bright_daylight";
+      name = "Bright daylight";
+      icon = "mdi:weather-sunset-up";
+      min = 0;
+      max = 100;
+      step = 5;
+      unit_of_measurement = "%";
+    })
+    # What the lights show while "Lights follow hue" is off.
+    (houseKnob "mqtt-auto/lights/color-temp" 2700 {
+      unique_id = "lights_color_temp";
+      name = "Lights colour temperature";
+      icon = "mdi:thermometer";
+      min = 2200;
+      max = 6500;
+      step = 100;
+      unit_of_measurement = "K";
+    })
+  ];
+  knobs =
+    builtins.concatMap lightKnobs lights ++ builtins.concatMap plugKnobs plugs ++ houseKnobs;
 
   plugSwitches = map (d: {
     unique_id = "sun_follow_${d.id}_invert";

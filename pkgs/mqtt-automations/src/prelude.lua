@@ -123,18 +123,26 @@ for name, l in pairs(lights) do
   end
 end
 local follow_ct = setting("mqtt-auto/color-temp-cycle/enabled", true)
+-- Kelvin; what every sun-following light shows while follow_ct is off.
+local fixed_ct = setting("mqtt-auto/lights/color-temp", 2700)
+-- Percent of today's daylight (0 sunrise, 50 noon, 100 sunset) the lights
+-- show while the house is "bright".
+local bright_at = setting("mqtt-auto/lights/bright-daylight", 50)
 
 -- A look following the sun: brightness from 0 up to each light's HA max,
 -- along its curve knob, never below its brightness floor (the old
 -- min-brightness topic) -- so the floor is what evenings and nights get,
 -- and the day isn't squeezed above it. Colour temperature follows the day
--- (HA "Lights follow hue"). `floor` (percent, or a function(c) returning
--- it) raises the floor further; any look field given replaces the sun's.
--- While the house is "bright" (HA only, e.g. guests over): at least
--- BRIGHT percent, above the max knob too, at the midday colour.
-local BRIGHT, BRIGHT_CT = 75, 250
+-- (HA "Lights follow hue"; off, it is HA "Lights colour temperature").
+-- `floor` (percent, or a function(c) returning it) raises the floor
+-- further; any look field given replaces the sun's.
+-- While the house is "bright" (HA only, e.g. guests over) the sun stands
+-- still where HA "Bright daylight" puts it, whatever the hour.
 function sunlight(o)
   o = o or {}
+  local function at(c)
+    if c.house == "bright" then return clamp(bright_at(), 0, 100) / 100 end
+  end
   local look = {
     brightness = function(c)
       local k = knobs[c.light]
@@ -143,13 +151,13 @@ function sunlight(o)
       local floor = o.floor
       if type(floor) == "function" then floor = floor(c) end
       floor = math.min(math.max(clamp(k.min(), 0, 100), floor or 0), max)
-      if c.house == "bright" then floor = math.max(floor, BRIGHT) end
-      local curve = sun.level{ min = 0, max = max, gamma = clamp(k.gamma(), 0.1, 10) }
+      local curve = sun.level{ min = 0, max = max, gamma = clamp(k.gamma(), 0.1, 10), at = at(c) }
       return math.max(curve, math.max(1, math.floor(floor / 100 * 254 + 0.5)))
     end,
     color_temp = function(c)
-      if c.house == "bright" then return BRIGHT_CT end
-      return follow_ct() and sun.ct() or nil
+      if follow_ct() then return sun.ct{ at = at(c) } end
+      -- Mireds, within what every bulb here takes.
+      return clamp(math.floor(1e6 / math.max(fixed_ct(), 1) + 0.5), 153, 454)
     end,
   }
   for k, v in pairs(o) do

@@ -225,6 +225,17 @@ let
           }
           {
             type = "tile";
+            entity = "number.lights_colour_temperature";
+            name = "Colour when it doesn't";
+            features = [
+              {
+                type = "numeric-input";
+                style = "slider";
+              }
+            ];
+          }
+          {
+            type = "tile";
             entity = "time.sunrise_start_time";
             name = "Wake at";
           }
@@ -360,6 +371,20 @@ let
             name = "House";
             grid_options.columns = "full";
             features = [ { type = "select-options"; } ];
+          }
+          {
+            # Where the sun stands while the house is bright: sunrise on the
+            # left, noon in the middle, sunset on the right.
+            type = "tile";
+            entity = "number.bright_daylight";
+            name = "Bright: time of day";
+            grid_options.columns = "full";
+            features = [
+              {
+                type = "numeric-input";
+                style = "slider";
+              }
+            ];
           }
           {
             type = "tile";
