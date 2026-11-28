@@ -991,12 +991,15 @@ mod tests {
         let mut rig = Rig::at(
             json!({ "bedroom": {
                 "group": "bedroom",
-                "bulbs": { "bulb_1": { "device": "b1" }, "bulb_2": { "device": "b2" } },
+                "bulbs": {
+                    "bulb_1": { "device": "b1" }, "bulb_2": { "device": "b2" },
+                    "carla_desk_lamp": { "device": "desk", "dimmable": false },
+                },
                 "lua": lua,
             } }),
             wall,
         );
-        rig.report_all(&["b1", "b2"], json!({ "state": "OFF" }));
+        rig.report_all(&["b1", "b2", "desk"], json!({ "state": "OFF" }));
         Some(rig)
     }
 
@@ -1006,9 +1009,10 @@ mod tests {
         let Some(mut rig) = bedroom_at("2026-01-10T17:00:00+01:00") else {
             return;
         };
+        // The first message is bulb_1's; the desk lamp's has no brightness.
         let bri = |outs: &[Out]| {
             sets(outs)
-                .last()
+                .first()
                 .map(|s| s.1["brightness"].as_u64().unwrap())
         };
         let first = bri(&rig.presence("bedroom_presence", true)).unwrap();
@@ -1035,7 +1039,7 @@ mod tests {
         rig.presence("bedroom_presence", true);
         let press = |rig: &mut Rig, a: &str| {
             let outs = rig.send("zigbee2mqtt/bedroom_button/action", json!(a));
-            sets(&outs).last().map(|s| s.1.clone())
+            sets(&outs).first().map(|s| s.1.clone())
         };
         assert_eq!(press(&mut rig, "single").unwrap()["brightness"], 25);
         assert_eq!(rig.state(0), "bedtime");
@@ -1053,6 +1057,18 @@ mod tests {
         rig.mins(10);
         let outs = rig.presence("bedroom_presence", true);
         assert!(sets(&outs).is_empty());
+    }
+
+    #[test]
+    fn bedroom_desk_lamp_is_on_with_the_day_light_only() {
+        let Some(mut rig) = bedroom_at("2026-01-10T21:30:00+01:00") else {
+            return;
+        };
+        rig.presence("bedroom_presence", true);
+        assert!(showing(&rig, 0, "carla_desk_lamp").on);
+        rig.send("zigbee2mqtt/bedroom_button/action", json!("single"));
+        assert_eq!(rig.state(0), "bedtime");
+        assert!(showing(&rig, 0, "bulb_1").on && !showing(&rig, 0, "carla_desk_lamp").on);
     }
 
     #[test]
@@ -1198,21 +1214,15 @@ mod tests {
                 "group": "living_room",
                 "bulbs": {
                     "light": { "device": "ceiling" }, "bulb_1": { "device": "b1" }, "bulb_2": { "device": "b2" },
-                    "carla_desk_lamp": { "device": "lamp1", "dimmable": false },
                     "standing_lamp": { "device": "lamp2", "dimmable": false },
                 },
                 "lua": lua,
             } }),
             "2026-01-10T12:00:00+01:00",
         );
-        // The knobs as HA has them: lamps on in the dark.
-        for d in ["lamp1", "lamp2"] {
-            rig.send(&format!("mqtt-auto/sun-follow/{d}/invert"), json!(true));
-        }
-        rig.report_all(
-            &["ceiling", "b1", "b2", "lamp1", "lamp2"],
-            json!({ "state": "OFF" }),
-        );
+        // The knob as HA has it: lamp on in the dark.
+        rig.send("mqtt-auto/sun-follow/lamp2/invert", json!(true));
+        rig.report_all(&["ceiling", "b1", "b2", "lamp2"], json!({ "state": "OFF" }));
         let on = |rig: &Rig, name: &str| {
             let l = rig.house.rooms[0]
                 .room
@@ -1223,12 +1233,12 @@ mod tests {
             l.bulb.showing().unwrap().on
         };
 
-        // Midday, nobody here: everything off. Evening: the lamps come on
-        // by themselves.
-        assert!(!on(&rig, "carla_desk_lamp") && !on(&rig, "standing_lamp"));
+        // Midday, nobody here: everything off. Evening: the lamp comes on
+        // by itself.
+        assert!(!on(&rig, "standing_lamp"));
         rig.mins(6 * 60);
         assert_eq!(rig.state(0), "off");
-        assert!(on(&rig, "carla_desk_lamp") && on(&rig, "standing_lamp"));
+        assert!(on(&rig, "standing_lamp"));
         assert!(!on(&rig, "light"));
 
         // Someone in: the room lights up. Single toggles the ceiling only.
@@ -1236,15 +1246,9 @@ mod tests {
         assert!(on(&rig, "light") && on(&rig, "bulb_1"));
         rig.send("zigbee2mqtt/livingroom_button/action", json!("single"));
         assert!(!on(&rig, "light") && on(&rig, "bulb_1"));
-        // Double: something is on, so everything goes off, lamps too.
+        // Double: something is on, so everything goes off, the lamp too.
         rig.send("zigbee2mqtt/livingroom_button/action", json!("double"));
-        let all = [
-            "light",
-            "bulb_1",
-            "bulb_2",
-            "carla_desk_lamp",
-            "standing_lamp",
-        ];
+        let all = ["light", "bulb_1", "bulb_2", "standing_lamp"];
         assert!(all.iter().all(|b| !on(&rig, b)));
     }
 
@@ -1252,7 +1256,10 @@ mod tests {
     fn house_at(wall: &str) -> Option<Rig> {
         let rooms = json!({
             "bedroom": {
-                "bulbs": { "bulb_1": { "device": "b1" }, "bulb_2": { "device": "b2" } },
+                "bulbs": {
+                    "bulb_1": { "device": "b1" }, "bulb_2": { "device": "b2" },
+                    "carla_desk_lamp": { "device": "desk", "dimmable": false },
+                },
                 "lua": real("bedroom")?,
             },
             "hallway": {
@@ -1262,7 +1269,6 @@ mod tests {
             "living-room": {
                 "bulbs": {
                     "light": { "device": "ceiling" }, "bulb_1": { "device": "l1" }, "bulb_2": { "device": "l2" },
-                    "carla_desk_lamp": { "device": "lamp1", "dimmable": false },
                     "standing_lamp": { "device": "lamp", "dimmable": false },
                 },
                 "lua": real("living-room")?,
@@ -1270,7 +1276,7 @@ mod tests {
         });
         let mut rig = Rig::at(rooms, wall);
         rig.send("mqtt-auto/sun-follow/lamp/invert", json!(true));
-        let all = ["b1", "b2", "h1", "ceiling", "l1", "l2", "lamp1", "lamp"];
+        let all = ["b1", "b2", "desk", "h1", "ceiling", "l1", "l2", "lamp"];
         rig.report_all(&all, json!({ "state": "OFF" }));
         Some(rig)
     }

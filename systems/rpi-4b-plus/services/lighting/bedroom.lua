@@ -2,7 +2,8 @@
 -- the longer they stay (up to 40% after two hours, 08:00-20:00) and starts
 -- low again after they leave. Off 30 minutes after the sensor last saw
 -- anyone (sitting still at the desk). While the house sleeps, arriving
--- switches nothing on, so moving in bed never lights the room.
+-- switches nothing on, so moving in bed never lights the room. The desk
+-- lamp (a plug, so full or nothing) is on with the day light only.
 --
 -- Button: single -> bedtime, a dim warm light; in bedtime, single switches
 -- it off and on again. Hold: wind down -- dim now, off after five minutes.
@@ -14,6 +15,7 @@
 -- at the latest announce day. It doesn't follow the house itself.
 local LOW = 25 -- of 254
 local ramp = wake_ramp()
+local no_desk_lamp = { carla_desk_lamp = { on = false } }
 
 local function floor(c)
   if c.clock < 8 or c.clock >= 20 then return 0 end
@@ -61,11 +63,13 @@ room{
     -- counts once the ramp is over.
     wake = {
       look = sunlight{ brightness = ramp.level },
+      per_light = no_desk_lamp,
       on = with{},
       when = { { to = "off", absent_for = 1800, test = function() return not ramp.active() end } },
     },
     bedtime = {
       look = { brightness = LOW, color_temp = 454 },
+      per_light = no_desk_lamp,
       on = with{ ["button.single"] = "bedtime_off" },
       when = { { to = "off", absent_for = 1800 } },
     },

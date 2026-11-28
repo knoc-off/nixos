@@ -81,10 +81,6 @@ let
         id = "0x001788010ffdd431";
         kind = kinds.light;
       };
-      carla_desk_lamp = {
-        id = "0xa4c13861447acbe2";
-        kind = kinds.plug;
-      };
       standing_lamp = {
         id = "0xa4c1388762b9e41c";
         kind = kinds.plug;
@@ -153,6 +149,10 @@ let
       bulb_2 = {
         id = "0xa4c1382ff48143c3";
         kind = kinds.light;
+      };
+      carla_desk_lamp = {
+        id = "0xa4c13861447acbe2";
+        kind = kinds.plug;
       };
       presence = {
         # SONOFF SNZB-06P, mmWave presence (mains-powered).
