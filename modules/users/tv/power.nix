@@ -67,10 +67,24 @@ let
   };
 in
 {
+  # The session never starts by itself, only from the Ins key or a display
+  # being plugged in. graphical.target pulled it in on every boot and every
+  # deploy, twice over: the greetd module's wantedBy, and upstream's
+  # Wants=display-manager.service, which the module aliases to greetd. With
+  # no display attached it then burned ~20 W (spotify and Hyprland spinning)
+  # until hypridle fired.
+  # TODO: check for a display at boot too, once the CEC adapter is wired.
+  #
   # One oneshot per trigger. Starting a oneshot that is still running is a
   # no-op, which is what debounces a double key press or a burst of hotplug
   # events.
-  systemd.services =
+  systemd.services = {
+    greetd = {
+      wantedBy = lib.mkForce [ ];
+      aliases = lib.mkForce [ ];
+    };
+  }
+  //
     lib.mapAttrs'
       (
         verb: description:
