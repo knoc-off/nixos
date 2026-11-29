@@ -22,6 +22,7 @@ in
     inputs.private.nixosModules.sieve
     ./services/sieve.nix
     ./services/usenet.nix
+    ./services/power-log.nix
 
     self.nixosModules.sops
     {
