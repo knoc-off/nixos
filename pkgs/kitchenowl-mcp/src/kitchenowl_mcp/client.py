@@ -4,8 +4,8 @@ One shared httpx client, the long-lived KitchenOwl token as a default header,
 and the household id pinned from config so it never appears in a tool signature.
 The token never crosses the MCP boundary.
 
-Routes used here are stable across v0.7.4..v0.7.10 (verified by diffing
-`backend/app/controller/{recipe,item}/`).
+Routes and payloads used by this server were checked against
+`backend/app/controller/` at v0.9.1.
 """
 
 from __future__ import annotations
@@ -14,13 +14,15 @@ import time
 from typing import Any
 
 import httpx
+from fastmcp.exceptions import ToolError
 
 from .config import Config
 from .validator import CatalogueItem, ExistingRecipe
 
 
-class KitchenOwlError(RuntimeError):
-    pass
+class KitchenOwlError(ToolError):
+    """A ToolError, so a failed API call reaches the client as a tool error with
+    its message intact, without a try/except in every tool."""
 
 
 class KitchenOwlClient:
@@ -33,6 +35,7 @@ class KitchenOwlClient:
         )
         self._items_cache: tuple[float, list[dict[str, Any]]] | None = None
         self._recipes_cache: tuple[float, list[dict[str, Any]]] | None = None
+        self._tags_cache: tuple[float, list[dict[str, Any]]] | None = None
 
     @property
     def household(self) -> int:
@@ -46,6 +49,7 @@ class KitchenOwlClient:
         item and then immediately needs to reference it."""
         self._items_cache = None
         self._recipes_cache = None
+        self._tags_cache = None
 
     def _fresh(self, cache: tuple[float, Any] | None) -> Any | None:
         if cache is None:
@@ -95,6 +99,25 @@ class KitchenOwlClient:
         self._recipes_cache = (time.monotonic(), recipes)
         return recipes
 
+    async def raw_tags(self) -> list[dict[str, Any]]:
+        cached = self._fresh(self._tags_cache)
+        if cached is not None:
+            return cached
+        tags = await self.get(f"/household/{self.household}/tag")
+        self._tags_cache = (time.monotonic(), tags)
+        return tags
+
+    async def categories(self) -> list[dict[str, Any]]:
+        return await self.get(f"/household/{self.household}/category")
+
+    async def shopping_lists(self) -> list[dict[str, Any]]:
+        # Each list comes with its items inline; recent_limit's minimum is 1.
+        lists = await self.get(f"/household/{self.household}/shoppinglist?recent_limit=1")
+        return sorted(lists, key=lambda sl: sl["id"])
+
+    async def planner(self) -> list[dict[str, Any]]:
+        return await self.get(f"/household/{self.household}/planner")
+
     async def catalogue(self) -> list[CatalogueItem]:
         return [CatalogueItem(id=i["id"], name=i["name"]) for i in await self.raw_items()]
 
@@ -106,12 +129,21 @@ class KitchenOwlClient:
 
     # writes
 
+    async def write(self, method: str, path: str, payload: Any = None) -> Any:
+        """Any mutating call. Caches are dropped even when it fails, since a
+        failure part-way through may still have changed something.
+
+        KitchenOwl parses the body of every non-GET route that has arguments,
+        so those DELETEs need at least `{}`."""
+        try:
+            if payload is None:
+                return await self.request(method, path)
+            return await self.request(method, path, json=payload)
+        finally:
+            self.invalidate()
+
     async def create_recipe(self, payload: dict[str, Any]) -> dict[str, Any]:
-        result = await self.post(f"/household/{self.household}/recipe", payload)
-        self.invalidate()
-        return result
+        return await self.write("POST", f"/household/{self.household}/recipe", payload)
 
     async def update_recipe(self, recipe_id: int, payload: dict[str, Any]) -> dict[str, Any]:
-        result = await self.post(f"/recipe/{recipe_id}", payload)
-        self.invalidate()
-        return result
+        return await self.write("POST", f"/recipe/{recipe_id}", payload)

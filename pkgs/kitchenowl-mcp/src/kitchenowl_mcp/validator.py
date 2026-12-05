@@ -249,7 +249,7 @@ def validate_recipe(
                     "duplicate_recipe",
                     ERROR,
                     f"A recipe named {existing.name!r} already exists (id {existing.id}). "
-                    "Use update_recipe, or pick a different name.",
+                    "Use update_recipes, or pick a different name.",
                 )
             )
 

@@ -1,9 +1,10 @@
 # MCP server for the KitchenOwl household on this host.
 #
 # Sits alongside the KitchenOwl container and talks to it over loopback with a
-# long-lived API token. Exposes a small curated tool surface: compact reads, and
-# writes that are validated against KitchenOwl's own markdown/item rules before
-# anything is persisted.
+# long-lived API token. Exposes a curated tool surface over recipes, the item
+# catalogue, tags, shopping lists and the meal plan: compact typed reads, and
+# batched writes that are validated as a whole (recipes against KitchenOwl's
+# own markdown/item rules) before anything is persisted.
 #
 # The MCP server itself authenticates nobody. `proxy` puts mcp-auth-proxy in
 # front of it -- a drop-in OAuth 2.1 gateway -- because MCP clients cannot
@@ -80,8 +81,8 @@
           default = true;
           description = ''
             Expose the `kitchenowl_get` tool, a read-only escape hatch onto any
-            /api path. Useful, but it widens the read surface to the whole
-            household (planner, shopping lists, expenses), not just recipes.
+            /api path. Useful, but it widens the read surface beyond what the
+            curated tools show (expenses, history, user details).
           '';
         };
 
