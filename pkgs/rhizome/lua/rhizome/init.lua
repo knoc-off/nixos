@@ -1836,6 +1836,36 @@ end
 --- no other way to reach the counted/async-aware `request` wrapper.
 M._request = request
 
+--- `:Rhizome collapse`: this note, unsaved edits included, with every link
+--- that stands alone on a line replaced by the note it points at. `depth`
+--- above 1 cascades: each further level also inlines what those notes link
+--- and lists the notes mentioning them. Shown in a scratch buffer rather than
+--- edited in place: saving the result would write the linked notes' text
+--- into this one.
+function M.collapse(depth, mods)
+  local note_id, client, bufnr = current_note()
+  if not note_id then
+    return
+  end
+  local text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
+  request(client, "rhizome/collapse", { noteId = note_id, text = text, depth = depth }, function(err, result)
+    if err then
+      notify(err.message or vim.inspect(err), vim.log.levels.ERROR)
+      return
+    end
+    notify(("inlined %d note%s%s"):format(
+      result.notes,
+      result.notes == 1 and "" or "s",
+      result.truncated and " and stopped there: that is the limit, so some are missing" or ""
+    ), result.truncated and vim.log.levels.WARN or nil)
+    local out = vim.api.nvim_create_buf(true, true)
+    vim.api.nvim_buf_set_lines(out, 0, -1, false, vim.split(result.text, "\n", { plain = true }))
+    vim.bo[out].filetype = "markdown"
+    vim.bo[out].bufhidden = "wipe"
+    place_window(out, mods)
+  end, bufnr)
+end
+
 --- Metadata lives outside the buffer text, so it is edited through the
 --- `:Rhizome meta` pop-out. Splicing it inline would put lines in the buffer
 --- with no corresponding block in the note, which is exactly what the

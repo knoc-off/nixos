@@ -216,6 +216,21 @@ M.actions = {
       rhizome.insert_link_from_index()
     end,
   },
+  collapse = {
+    desc = "Show this note with linked notes inlined ('deep' or a depth: follow them further)",
+    takes_args = true,
+    run = function(args, mods)
+      local depth = args == "" and 1 or args == "deep" and 3 or tonumber(args)
+      if not depth or depth < 1 or depth % 1 ~= 0 then
+        vim.notify("rhizome: collapse takes nothing, 'deep', or a depth like 4", vim.log.levels.ERROR)
+        return
+      end
+      rhizome.collapse(depth, mods)
+    end,
+    complete = function()
+      return { "deep" }
+    end,
+  },
   reindex = {
     desc = "Refresh the local note index used by 'notes' and path search",
     run = function()

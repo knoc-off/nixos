@@ -35,6 +35,11 @@ const SEVERITY_HINT: u8 = 4;
 /// fetching it.
 const CONSISTENT_READ_ATTEMPTS: usize = 3;
 
+/// How many notes `rhizome/collapse` inlines before it stops. Each one costs
+/// two or three round trips made while the server answers nothing else, and
+/// one much-mentioned note (a person, a day) can lead to hundreds.
+const COLLAPSE_MAX_NOTES: usize = 50;
+
 /// Dates a bare `@` offers before anything is typed. Any other phrase
 /// `text::natural_date` understands works too; these are just the ones worth
 /// listing. See `date_item`.
@@ -198,6 +203,7 @@ impl Server {
             "rhizome/metadataSchema" => self.metadata_schema(&params),
             "rhizome/applyMetadata" => self.apply_metadata(&params),
             "rhizome/dirty" => self.dirty(&params),
+            "rhizome/collapse" => self.collapse(&params),
             "textDocument/completion" => self.completion(&params),
             "textDocument/hover" => self.hover(&params),
             "textDocument/definition" => self.definition(&params),
@@ -312,6 +318,54 @@ impl Server {
             "readOnly": read_only,
             "stats": stats,
         }))
+    }
+
+    /// `text` (the editor's copy of note `noteId`) with the notes it links
+    /// inlined, and at `depth` > 1 the notes those lead to -- see
+    /// `text::collapse`.
+    ///
+    /// Reads through the client rather than `open`, which would replace the
+    /// `documents` entry of a linked note the editor already has open.
+    fn collapse(&self, params: &Value) -> Result<Value> {
+        let note_id = params["noteId"]
+            .as_str()
+            .context("collapse requires a noteId")?;
+        let text = params["text"].as_str().context("collapse requires text")?;
+        let depth = params["depth"].as_u64().unwrap_or(1) as usize;
+        let fetch = |id: &str, with_mentions: bool| {
+            let note = self.client.note(id).ok()?;
+            if note.is_protected {
+                return None;
+            }
+            let content = self.client.content(id).ok()?;
+            let body = match note.note_type.as_str() {
+                "text" => buffer::render(&segment(&content)),
+                "code" => content,
+                _ => return None,
+            };
+            let mentions = if with_mentions {
+                self.linking_to(id).into_iter().map(|n| n.note_id).collect()
+            } else {
+                Vec::new()
+            };
+            Some(text::Inlined {
+                title: note.title,
+                body,
+                mentions,
+            })
+        };
+        let (text, notes, truncated) =
+            text::collapse(note_id, text, depth, COLLAPSE_MAX_NOTES, fetch);
+        Ok(json!({ "text": text, "notes": notes, "truncated": truncated }))
+    }
+
+    /// Every note that links to `note_id`. Backed by Trilium's own
+    /// `~internalLink` relation, which the server maintains automatically on
+    /// every content write -- an exact index, not a text search. Empty when
+    /// the search fails.
+    fn linking_to(&self, note_id: &str) -> Vec<Note> {
+        let query = format!("~internalLink.noteId = \"{}\"", note_id.replace('"', ""));
+        self.client.search(&query, Some(200)).unwrap_or_default()
     }
 
     /// Read a note's metadata and content as of a single revision.
@@ -1573,9 +1627,7 @@ impl Server {
     }
 
     /// Every note that links to the note under the cursor (or, off a link, to
-    /// the document's own note). Backed by Trilium's own `~internalLink`
-    /// relation, which the server maintains automatically on every content
-    /// write -- an exact index, not a text search.
+    /// the document's own note) -- see `linking_to`.
     fn references(&mut self, params: &Value) -> Result<Value> {
         let uri = canonical_uri(params["textDocument"]["uri"].as_str().unwrap_or_default());
         let Some(document) = self.documents.get(&uri) else {
@@ -1593,8 +1645,7 @@ impl Server {
             None => document.note_id.clone(),
         };
 
-        let query = format!("~internalLink.noteId = \"{}\"", target.replace('"', ""));
-        let notes = self.client.search(&query, Some(200)).unwrap_or_default();
+        let notes = self.linking_to(&target);
 
         let mut locations = Vec::new();
         for note in notes {

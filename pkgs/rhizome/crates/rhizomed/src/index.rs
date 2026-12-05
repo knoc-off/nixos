@@ -368,14 +368,15 @@ pub fn vocabulary(notes: &HashMap<String, Entry>) -> Vocabulary {
 /// carries the same path, compacted the same way), so this does not need to
 /// be a real fuzzy matcher -- just complete and not too eager to exclude.
 ///
-/// `skip_calendar` leaves out Trilium's own journal notes (see
-/// `is_calendar`), for the link menu: a vault grows one per day, and a day
-/// is linked by saying which day (`[[tomorrow`), not by searching for it.
+/// `skip_days` leaves out Trilium's own day notes (see `is_day_note`), for
+/// the link menu: a vault grows one per day, and a day is linked by saying
+/// which day (`[[tomorrow`), not by searching for it. Years, quarters, months
+/// and weeks have no such phrase, so searching is the only way to them.
 pub fn search(
     notes: &HashMap<String, Entry>,
     query: &str,
     limit: usize,
-    skip_calendar: bool,
+    skip_days: bool,
 ) -> Vec<Listed> {
     let query = compact(query);
     if query.is_empty() {
@@ -383,7 +384,7 @@ pub fn search(
     }
     let mut scored: Vec<(u8, usize, Listed)> = list(notes)
         .into_iter()
-        .filter(|listed| !(skip_calendar && is_calendar(&notes[&listed.note_id])))
+        .filter(|listed| !(skip_days && is_day_note(&notes[&listed.note_id])))
         .filter_map(|listed| {
             let rank = rank(&listed, &query)?;
             let depth = listed.path.len();
@@ -401,22 +402,14 @@ pub fn search(
     scored.into_iter().map(|(_, _, listed)| listed).collect()
 }
 
-/// Whether Trilium made this note as part of its journal: the calendar root
-/// or a year, quarter, month, week or day under it (the labels come from
-/// Trilium's `date_notes.ts`). Notes filed *under* a day are ordinary notes.
-fn is_calendar(entry: &Entry) -> bool {
-    const LABELS: [&str; 6] = [
-        "calendarRoot",
-        "yearNote",
-        "quarterNote",
-        "monthNote",
-        "weekNote",
-        "dateNote",
-    ];
+/// Whether Trilium made this note as a day of its journal (the label comes
+/// from Trilium's `date_notes.ts`). Notes filed *under* a day are ordinary
+/// notes.
+fn is_day_note(entry: &Entry) -> bool {
     entry
         .attributes
         .iter()
-        .any(|a| a.is_label() && LABELS.contains(&a.name.as_str()))
+        .any(|a| a.is_label() && a.name == "dateNote")
 }
 
 /// `text`, lowercased with everything that is not a letter or digit dropped
@@ -586,12 +579,12 @@ impl Index {
         list(&self.notes.read().expect("index lock poisoned"))
     }
 
-    pub fn search(&self, query: &str, limit: usize, skip_calendar: bool) -> Vec<Listed> {
+    pub fn search(&self, query: &str, limit: usize, skip_days: bool) -> Vec<Listed> {
         search(
             &self.notes.read().expect("index lock poisoned"),
             query,
             limit,
-            skip_calendar,
+            skip_days,
         )
     }
 
@@ -1035,28 +1028,39 @@ mod tests {
     }
 
     #[test]
-    fn search_can_skip_journal_notes_but_keeps_notes_filed_under_them() {
+    fn search_can_skip_day_notes_but_keeps_months_and_notes_filed_under_a_day() {
         let mut notes = HashMap::new();
+        notes.insert(
+            "month".to_string(),
+            entry_with_attrs(
+                "11 - November",
+                &["root"],
+                vec![attr("label", "monthNote", "2026-11")],
+            ),
+        );
         notes.insert(
             "day".to_string(),
             entry_with_attrs(
                 "26 - Thursday",
-                &["root"],
+                &["month"],
                 vec![attr("label", "dateNote", "2026-11-26")],
             ),
         );
         notes.insert("idea".to_string(), entry("Thursday idea", &["day"]));
 
-        let ids = |skip| -> Vec<String> {
-            let mut ids: Vec<String> = search(&notes, "thursday", 10, skip)
+        let ids = |query, skip| -> Vec<String> {
+            let mut ids: Vec<String> = search(&notes, query, 10, skip)
                 .into_iter()
                 .map(|l| l.note_id)
                 .collect();
             ids.sort();
             ids
         };
-        assert_eq!(ids(false), ["day", "idea"]);
-        assert_eq!(ids(true), ["idea"]);
+        assert_eq!(ids("thursday", false), ["day", "idea"]);
+        assert_eq!(ids("thursday", true), ["idea"]);
+        // A month has no `[[tomorrow`-style phrase, so the menu must find it
+        // (next to the idea, which matches by its path).
+        assert_eq!(ids("11 - nov", true), ["idea", "month"]);
     }
 
     #[test]

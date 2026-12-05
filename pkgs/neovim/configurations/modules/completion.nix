@@ -135,7 +135,11 @@
         nerd_font_variant = "mono";
       };
 
-      fuzzy.implementation = "prefer_rust";
+      # The Rust matcher in blink.cmp 1.10.2 (frizbee 0.9.0) panics on some
+      # inputs with "could not find max score in score matrix final row" and
+      # smears the message over the screen: saghen/blink.cmp#2499.
+      # TODO: back to "prefer_rust" once blink.cmp ships 96e4d7b (frizbee 0.13).
+      fuzzy.implementation = "lua";
     };
   };
 }

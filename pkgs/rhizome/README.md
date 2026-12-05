@@ -292,6 +292,27 @@ instead of prompting when it would remove a note's last placement, since
 ETAPI would otherwise delete the note outright; use `delete` when that is
 actually what you want.
 
+### Collapsing
+
+`:Rhizome collapse` opens a scratch copy of the current note in which every
+link that stands alone on a line is replaced by the note it points at,
+wrapped in `<Title>` ... `</Title>`. Links inside a sentence are left as
+links. The copy is not a note and cannot be saved back.
+
+On its own it goes one level deep: links inside the inlined notes stay
+links. `:Rhizome collapse deep` follows them. Each further level inlines the
+links of the notes before it the same way, and lists the notes that mention
+them in a `<mentioned-in>` block after their body -- so from a note linking
+a person you get the person, then every note about them, then what those
+link and who mentions those. `deep` is three levels; `:Rhizome collapse 5`
+picks another depth.
+
+That grows fast, so three things bound it: the depth, a note appearing only
+once (under the note it was first reached from, which is also what stops two
+notes linking each other from looping), and a ceiling of 50 notes. Levels
+are filled nearest first, so it is the far end that is dropped, and the
+message says so when the ceiling was hit.
+
 ### Metadata
 
 Title, labels and relations are not part of a note's content, so they are
@@ -446,9 +467,10 @@ The same menu does three more things:
 
 - **Days.** A phrase that reads as a date -- `[[tomorrow`, `[[next friday`,
   `[[nov 20`, `[[3 days from now`, `[[in 2 weeks` -- offers that day's note.
-  Trilium's own journal notes (days, weeks, months, years) are left out of
-  the search itself, so they do not crowd it; notes filed under a day are
-  ordinary notes and still found.
+  Trilium's own day notes are left out of the search itself, so they do not
+  crowd it; notes filed under a day are ordinary notes and still found. So
+  are its year, quarter, month and week notes -- `[[july` lists every July,
+  each with its year beside it.
 - **Creating.** The last item, "+ Create '...' under this note", makes a
   child of the note being edited with the typed text as its title and links
   it. It is not offered when a note with exactly that title matched. A

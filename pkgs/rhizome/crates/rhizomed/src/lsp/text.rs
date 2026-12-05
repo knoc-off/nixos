@@ -3,6 +3,8 @@
 //! Kept apart from the server itself because these are the parts that can be
 //! tested without a Trilium instance to talk to.
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::{NaiveDate, NaiveDateTime};
 
 use crate::meta::Kind;
@@ -84,6 +86,119 @@ pub fn link_at(text: &str, offset: usize) -> Option<WikiLink> {
     wiki_links(text)
         .into_iter()
         .find(|l| offset >= l.start && offset <= l.end)
+}
+
+/// A note fetched for `collapse`.
+pub struct Inlined {
+    pub title: String,
+    pub body: String,
+    /// Ids of the notes linking to this one. Empty when not asked for.
+    pub mentions: Vec<String>,
+}
+
+/// Notes gathered by `collapse`, each with the note it was first reached from.
+type Found = HashMap<String, (String, Inlined)>;
+
+/// The target of `line` when it is nothing but one `[[id|Title]]`. A link
+/// inside a sentence does not count: a block dropped mid-line would break
+/// the prose around it.
+fn sole_link(line: &str) -> Option<String> {
+    match wiki_links(line).as_slice() {
+        [link] if link.end - link.start == line.trim().len() => Some(link.note_id.clone()),
+        _ => None,
+    }
+}
+
+fn sole_links(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split('\n').filter_map(sole_link)
+}
+
+/// `text` (the note `root`) with every line that is nothing but one
+/// `[[id|Title]]` replaced by that note's body, wrapped in `<Title>` tags.
+///
+/// `depth` 1 stops there. Each level beyond it also takes in what the notes
+/// of the level before lead to: the links alone on a line in their bodies,
+/// inlined the same way, and the notes mentioning them, listed in a
+/// `<mentioned-in>` block after the body.
+///
+/// `fetch(id, with_mentions)` returns `None` to leave a link as written
+/// (missing, protected, not text). Three things bound the cascade: `depth`,
+/// `max_notes`, and each note appearing once -- under the note it was first
+/// reached from -- so notes linking each other cannot loop.
+///
+/// Returns the text, how many notes went into it, and whether `max_notes`
+/// cut it short.
+pub fn collapse(
+    root: &str,
+    text: &str,
+    depth: usize,
+    max_notes: usize,
+    mut fetch: impl FnMut(&str, bool) -> Option<Inlined>,
+) -> (String, usize, bool) {
+    let mut found = Found::new();
+    let mut seen = HashSet::from([root.to_string()]);
+    let mut truncated = false;
+    // Level by level, so when `max_notes` runs out it is the far end of the
+    // cascade that is dropped rather than the note's own second link.
+    let mut level: Vec<(String, String)> =
+        sole_links(text).map(|id| (root.to_string(), id)).collect();
+    for remaining in (0..depth).rev() {
+        let mut next = Vec::new();
+        for (parent, id) in level {
+            if seen.contains(&id) {
+                continue;
+            }
+            if found.len() == max_notes {
+                truncated = true;
+                break;
+            }
+            seen.insert(id.clone());
+            // The last level leads nowhere, so its mentions are not looked up.
+            let Some(note) = fetch(&id, remaining > 0) else {
+                continue;
+            };
+            next.extend(
+                sole_links(&note.body)
+                    .chain(note.mentions.iter().cloned())
+                    .map(|child| (id.clone(), child)),
+            );
+            found.insert(id, (parent, note));
+        }
+        level = next;
+    }
+    let count = found.len();
+    (inline(root, text, &mut found), count, truncated)
+}
+
+/// `text`, the body of `parent`, with the notes first reached from it inlined.
+fn inline(parent: &str, text: &str, found: &mut Found) -> String {
+    text.split('\n')
+        .map(|line| {
+            sole_link(line)
+                .and_then(|id| block(parent, &id, found))
+                .unwrap_or_else(|| line.to_string())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The `<Title>` block for `id`, if it was first reached from `parent`.
+/// Taking it out of `found` is what makes each note appear once.
+fn block(parent: &str, id: &str, found: &mut Found) -> Option<String> {
+    if found.get(id)?.0 != parent {
+        return None;
+    }
+    let (_, note) = found.remove(id)?;
+    let mut out = format!("<{}>\n{}\n", note.title, inline(id, note.body.trim_end(), found));
+    let mentions: Vec<String> = note
+        .mentions
+        .iter()
+        .filter_map(|mention| block(id, mention, found))
+        .collect();
+    if !mentions.is_empty() {
+        out += &format!("<mentioned-in>\n{}\n</mentioned-in>\n", mentions.join("\n"));
+    }
+    Some(out + &format!("</{}>", note.title))
 }
 
 /// Maps byte offsets to LSP positions.
@@ -542,6 +657,51 @@ mod tests {
         let text = "a [[abc|T]] b";
         assert_eq!(link_at(text, 5).unwrap().note_id, "abc");
         assert!(link_at(text, 0).is_none());
+    }
+
+    #[test]
+    fn collapse_inlines_links_alone_on_a_line_and_cascades_by_depth() {
+        // root links a; a links b; c and root mention a.
+        let fetch = |id: &str, with_mentions: bool| {
+            let (title, body, mentions) = match id {
+                "a" => ("A", "a body\n[[b|B]]\n", vec!["root", "c"]),
+                "b" => ("B", "b body", vec![]),
+                "c" => ("C", "see [[a|A]]", vec![]),
+                _ => return None,
+            };
+            Some(Inlined {
+                title: title.to_string(),
+                body: body.to_string(),
+                mentions: if with_mentions {
+                    mentions.into_iter().map(String::from).collect()
+                } else {
+                    Vec::new()
+                },
+            })
+        };
+        let text = "# t\n[[x/a|Stale]] \nsee [[a|A]]\n[[gone|X]]";
+        let rest = "\nsee [[a|A]]\n[[gone|X]]";
+
+        assert_eq!(
+            collapse("root", text, 1, 9, fetch),
+            (format!("# t\n<A>\na body\n[[b|B]]\n</A>{rest}"), 1, false)
+        );
+        assert_eq!(
+            collapse("root", text, 2, 9, fetch),
+            (
+                format!(
+                    "# t\n<A>\na body\n<B>\nb body\n</B>\n\
+                     <mentioned-in>\n<C>\nsee [[a|A]]\n</C>\n</mentioned-in>\n</A>{rest}"
+                ),
+                3,
+                false
+            )
+        );
+        // Out of room before c: it is dropped and the caller is told.
+        assert_eq!(
+            collapse("root", text, 2, 2, fetch),
+            (format!("# t\n<A>\na body\n<B>\nb body\n</B>\n</A>{rest}"), 2, true)
+        );
     }
 
     #[test]
