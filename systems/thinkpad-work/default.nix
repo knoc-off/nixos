@@ -150,6 +150,39 @@ in
     #./modules/yubikey.nix
   ];
 
+  # Meet as a standalone app window; Chrome itself stays off PATH.
+  home-manager.users.${user}.xdg.desktopEntries.google-meet = {
+    name = "Google Meet";
+    # Meet has no dark theme of its own, so let Chrome darken the page.
+    # WaylandWindowDecorations is repeated because a second --enable-features replaces the wrapper's.
+    exec = "${pkgs.google-chrome}/bin/google-chrome-stable --enable-features=WaylandWindowDecorations,WebContentsForceDark --app=https://meet.google.com";
+    icon = "${./google-meet.png}";
+  };
+
+  # Chrome is only the Meet window: hand every other URL to the default browser.
+  programs.chromium = {
+    enable = true; # writes policy files only, installs nothing
+    extraOpts = {
+      BrowserSwitcherEnabled = true;
+      # These two policies have no "BrowserSwitcher" prefix.
+      # Chrome's wrapper exports an LD_LIBRARY_PATH with its own nss, which keeps Firefox from loading libxul.
+      AlternativeBrowserPath = "${pkgs.coreutils}/bin/env";
+      AlternativeBrowserParameters = [
+        "--unset=LD_LIBRARY_PATH"
+        "${pkgs.xdg-utils}/bin/xdg-open"
+        "\${url}"
+      ];
+      # Add an SSO host here ("!sso.example.com") if re-login gets thrown to the default browser.
+      BrowserSwitcherUrlList = [
+        "*"
+        "!meet.google.com"
+        "!accounts.google.com"
+      ];
+      BrowserSwitcherDelay = 0;
+      BrowserSwitcherKeepLastChromeTab = false;
+    };
+  };
+
   environment.systemPackages = with pkgs; [
 
     moreutils
