@@ -9,8 +9,8 @@
 
     oci-containers.backend = "podman";
     oci-containers.containers.kitchenowl = {
-      # v0.8.1
-      image = "tombursch/kitchenowl@sha256:6a048135399691da25aec04ea107666cb7ce8eb46f5fed9a46a5ac254fe23073";
+      # v0.9.1
+      image = "tombursch/kitchenowl@sha256:e7526a4df44c779dfd70da6e46d9ec77b2d934fbafd1e7ebbcab75e4d49d8ac1";
       ports = [ "127.0.0.1:3043:8080" ];
       environmentFiles = [
         config.sops.secrets."services/kitchenowl/jwt-secret".path
