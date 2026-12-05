@@ -228,7 +228,7 @@ in
         </svg>
       '';
 
-      # ws-peek: local Luau plugin, a transient bottom-centre strip of the active
+      # ws-peek: local Luau plugin, a transient top-centre minimap of the active
       # workspace's windows. Local plugins are scanned from
       # $XDG_DATA_HOME/noctalia/plugins (plugin_source_paths.cpp), not
       # ~/.config. It is driven from outside -- plugins have no window or

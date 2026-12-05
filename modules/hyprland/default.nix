@@ -327,20 +327,25 @@
               '';
 
           # Daemon script: listens for Hyprland workspace changes, sets wallpaper + colors per-monitor
-          # hyprctl clients -> the ws-peek payload (format: modules/noctalia/ws-peek/panel.luau).
-          # Tiled windows sharing an x are one scrolling column; floating
-          # windows get a column each, after the tiled ones. Outputs nothing
-          # when there is no window to show.
+          # hyprctl clients -> the ws-peek payload (format: modules/noctalia/ws-peek/peek.luau).
+          # $mon is the focused monitor's `hyprctl monitors` entry. Windows
+          # keep Hyprland's geometry, moved so the monitor's usable area
+          # (`view`: logical size minus `reserved`, which is left, top, right,
+          # bottom) starts at 0,0. Outputs nothing when there is no window to show.
           wsPeekLayout = pkgs.writeText "ws-peek-layout.jq" ''
-            def cols:
-              (map(select(.floating | not)) | group_by(.at[0]) | map(sort_by(.at[1])))
-              + (map(select(.floating)) | sort_by(.at[0]) | map([.]))
-              | map(map({ addr: .address, class, focused: (.focusHistoryID == 0), floating }));
-            [ .[] | select(.mapped and (.hidden | not) and .workspace.id > 0)
-                  | select(if $mode == "map" then .monitor == $mon else .workspace.id == $ws end) ]
+            $mon.reserved as [$l, $t, $r, $b]
+            | (if $mon.transform % 2 == 1 then [$mon.height, $mon.width] else [$mon.width, $mon.height] end
+               | map(. / $mon.scale)) as [$w, $h]
+            | $mon.activeWorkspace.id as $ws
+            | [ .[] | select(.mapped and (.hidden | not) and .workspace.id > 0)
+                    | select(if $mode == "map" then .monitor == $mon.id else .workspace.id == $ws end) ]
             | group_by(.workspace.id)
-            | map({ id: .[0].workspace.id, active: (.[0].workspace.id == $ws), cols: cols })
-            | if length == 0 then empty else { mode: $mode, ws: . } end
+            | map({ id: .[0].workspace.id, active: (.[0].workspace.id == $ws),
+                    wins: (sort_by(.floating) | map({
+                      addr: .address, class, focused: (.focusHistoryID == 0), floating,
+                      x: (.at[0] - $mon.x - $l), y: (.at[1] - $mon.y - $t), w: .size[0], h: .size[1] })) })
+            | if length == 0 then empty
+              else { mode: $mode, view: { w: ($w - $l - $r), h: ($h - $t - $b) }, ws: . } end
           '';
 
           workspaceWallpaperDaemon = pkgs.writeShellScript "workspace-wallpaper-daemon" ''
@@ -394,31 +399,46 @@
             # workspace's windows for a moment (the plugin hides it); while
             # scroll-overview is open (its "scrolloverview" submap is active)
             # the map shows every workspace on the focused monitor instead.
+            # Each is a layer with one instance per output, driven over
+            # plugin IPC: <entry> <output | all> <show | update | hide> [payload].
             STRIP="niko/ws-peek:strip"
             MAP="niko/ws-peek:map"
             map_open=0
             peek_mon=""
+            # When the strip hides itself, in microseconds (HIDE_MS in peek.luau);
+            # each show or update pushes it back, there and here.
+            peek_until=0
+            peek_msg() {
+              "$NOCTALIA" msg plugin "$@" >/dev/null 2>&1 || true
+            }
+            # peek [update]: "update" only redraws a strip that is showing.
             peek() {
-              local ws mon monid mode panel payload
-              read -r ws mon monid < <(${upkgs.hyprland}/bin/hyprctl -j activeworkspace | ${pkgs.jq}/bin/jq -r '"\(.id) \(.monitor) \(.monitorID)"') || return 0
-              if [ "$map_open" = 1 ]; then mode=map panel=$MAP; else mode=strip panel=$STRIP; fi
-              # An open panel stays on the output it opened on; close it so
-              # the open below lands on the monitor that now has focus.
+              local event=''${1:-show} mon_json mon mode entry payload now=''${EPOCHREALTIME/./}
+              # Updates come on every drag step and layout scroll; skip the
+              # hyprctl/jq round trip while nothing is showing.
+              # shortcut: a strip kept up by hovering past this estimate stops
+              # updating until the next show; track the plugin's real state if that matters.
+              if [ "$event" = update ] && [ "$map_open" = 0 ] && [ "$now" -ge "$peek_until" ]; then
+                return 0
+              fi
+              mon_json=$(${upkgs.hyprland}/bin/hyprctl -j monitors | ${pkgs.jq}/bin/jq -c 'map(select(.focused))[0] // empty') || return 0
+              [ -n "$mon_json" ] || return 0
+              mon=$(${pkgs.jq}/bin/jq -r .name <<<"$mon_json")
+              if [ "$map_open" = 1 ]; then mode=map entry=$MAP event=show; else mode=strip entry=$STRIP; fi
+              # Focus moved to another monitor: clear the one it left.
               if [ "$mon" != "$peek_mon" ]; then
-                "$NOCTALIA" msg panel-close "$STRIP" >/dev/null 2>&1 || true
-                "$NOCTALIA" msg panel-close "$MAP" >/dev/null 2>&1 || true
+                peek_msg "$STRIP" all hide
+                peek_msg "$MAP" all hide
                 peek_mon=$mon
               fi
               payload=$(${upkgs.hyprland}/bin/hyprctl -j clients | ${pkgs.jq}/bin/jq -c -f ${wsPeekLayout} \
-                --arg mode "$mode" --argjson ws "$ws" --argjson mon "$monid") || return 0
+                --arg mode "$mode" --argjson mon "$mon_json") || return 0
               if [ -z "$payload" ]; then
-                "$NOCTALIA" msg panel-close "$panel" >/dev/null 2>&1 || true
+                peek_msg "$entry" all hide
                 return 0
               fi
-              # panel-open is a no-op on an already-open panel, so also push the
-              # payload over plugin IPC (which in turn fails before the first open).
-              "$NOCTALIA" msg panel-open "$panel" "$payload" >/dev/null 2>&1 || true
-              "$NOCTALIA" msg plugin "$panel" all show "$payload" >/dev/null 2>&1 || true
+              peek_msg "$entry" "$mon" "$event" "$payload"
+              if [ "$mode" = strip ]; then peek_until=$((now + 2600000)); fi
             }
 
             # Wait for noctalia to be ready
@@ -467,25 +487,25 @@
                   fi
                   ;;
                 openwindow\>\>*|closewindow\>\>*|movewindowv2\>\>*)
-                  # The set of windows changed. Reordering columns emits no
-                  # socket2 event, so that case is not covered.
+                  # The set of windows changed.
                   peek
                   ;;
-                activewindowv2\>\>*)
-                  # Keeps the map's focus highlight on the overview selection;
-                  # the strip only reacts to the events above.
-                  if [ "$map_open" = 1 ]; then peek; fi
+                custom\>\>wspeek)
+                  # A window moved, resized or got focus (the 50ms fingerprint
+                  # timer in hyprland.lua): drags, layout scrolls, reordered
+                  # columns. Redraws what is showing; never pops the strip up.
+                  peek update
                   ;;
                 submap\>\>scrolloverview)
                   # scroll-overview opened (modules/hyprland/plugins/scroll-overview.nix)
                   map_open=1
-                  "$NOCTALIA" msg panel-close "$STRIP" >/dev/null 2>&1 || true
+                  peek_msg "$STRIP" all hide
                   peek
                   ;;
                 submap\>\>*)
                   if [ "$map_open" = 1 ]; then
                     map_open=0
-                    "$NOCTALIA" msg panel-close "$MAP" >/dev/null 2>&1 || true
+                    peek_msg "$MAP" all hide
                   fi
                   ;;
                 monitoraddedv2\>\>*)

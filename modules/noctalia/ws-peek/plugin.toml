@@ -1,35 +1,28 @@
 id = "niko/ws-peek"
 name = "Workspace peek"
-version = "1.0.0"
+version = "2.0.0"
 plugin_api = 42
-description = "Strip of the active workspace's windows, laid out like the scrolling columns, plus a minimap of the monitor's workspaces while scroll-overview is open"
+description = "Minimap of the active workspace's windows with the on-screen viewport framed, plus one of all the monitor's workspaces while scroll-overview is open"
 
-# persistent + keyboard_focus "none": an overlay with no focus grab and no
-# click shield. Opened (and the map closed) by workspace-wallpaper-daemon
-# (modules/hyprland/default.nix), which also computes the layout; the strip
-# hides itself. One entry per view, since size and position are per entry.
-[[panel]]
+# Layers, not panels: only a layer sizes itself to its content on both axes
+# (width/height unset), and it has no focus grab, click shield or panel slot.
+# visible + the default output = "all": one always-mapped instance per output,
+# 1x1 and empty while hidden. Nothing outside the plugin can show a hidden
+# layer, so workspace-wallpaper-daemon (modules/hyprland/default.nix), which
+# computes the layout, addresses the focused output's instance over plugin IPC.
+# overlay: also above fullscreen windows.
+[[layer]]
 id = "strip"
-entry = "panel.luau"
-width = 480
-height = 140
-placement = "floating"
-position = "top_center"
-persistent = true
-dismiss_on_outside_click = false
-keyboard_focus = "none"
+entry = "peek.luau"
+layer = "overlay"
+anchors = ["top"]
+margins = { top = 12 }
+visible = true
 
-# Not persistent: only a regular panel can fit its height to the content
-# (plugin_api >= 42). keyboard_focus "none" still means no click shield and no
-# focus grab, but it takes the single active-panel slot, so it and any other
-# open panel (launcher, control center, ...) replace each other.
-[[panel]]
+[[layer]]
 id = "map"
-entry = "panel.luau"
-width = 320
-height = "content"
-max_height = 440
-placement = "floating"
-position = "bottom_left"
-dismiss_on_outside_click = false
-keyboard_focus = "none"
+entry = "peek.luau"
+layer = "overlay"
+anchors = ["bottom", "left"]
+margins = { bottom = 12, left = 12 }
+visible = true

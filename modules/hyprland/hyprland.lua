@@ -111,6 +111,10 @@ hl.curve("smooth", { type = "bezier", points = { { 0.25, 0.8 }, { 0.25, 1 } } })
 hl.animation({ leaf = "global", enabled = true, speed = 2, bezier = "snap" })
 hl.animation({ leaf = "windowsMove", enabled = true, speed = 6, bezier = "snap" })
 hl.animation({ leaf = "workspaces", enabled = true, speed = 2, bezier = "snap", style = "slidevert" })
+-- Not the map animation (that is a fade, fadeLayersIn): every later move or
+-- resize of a mapped layer runs on this leaf (arrangeLayerArray -> setBox), so
+-- content-sized surfaces like ws-peek grew or slid in from a random side.
+hl.animation({ leaf = "layersIn", enabled = false })
 
 -- Device
 hl.device({
@@ -336,6 +340,34 @@ hl.timer(function()
 	end
 	wasOnShell = onShell
 end, { timeout = 50, type = "repeat" })
+
+-- ws-peek live updates (modules/noctalia/ws-peek). No event reports a window
+-- being dragged or resized, or the scrolling layout moving its columns, so
+-- fingerprint the focused monitor's windows (and the focus) every 50ms and post
+-- `custom>>wspeek` on socket2 when it changes; workspace-wallpaper-daemon
+-- (modules/hyprland/default.nix) redraws a minimap that is showing.
+do
+	local last = ""
+	hl.timer(function()
+		local mon = hl.get_active_monitor()
+		if not mon then
+			return
+		end
+		local active = hl.get_active_window()
+		local parts = { active and active.address or "" }
+		for _, w in ipairs(hl.get_windows()) do
+			if w.monitor and w.monitor.id == mon.id then
+				local at, size = w.at, w.size
+				table.insert(parts, w.address .. "@" .. at.x .. "," .. at.y .. "+" .. size.x .. "x" .. size.y)
+			end
+		end
+		local fp = table.concat(parts, ";")
+		if fp ~= last then
+			last = fp
+			hl.dispatch(hl.dsp.event("wspeek"))
+		end
+	end, { timeout = 50, type = "repeat" })
+end
 
 -- Dropdown terminal (Ghostty)
 do
