@@ -39,17 +39,13 @@
     {
 
       imports = [
-        inputs.home-manager.nixosModules.home-manager
+        # Wiring, identity and the terminal profile; this file is the desktop half.
+        self.nixosModules.users.knoff-base
 
         self.nixosModules.jegrep
       ];
 
       home-manager = {
-        backupFileExtension = "bak";
-        useGlobalPkgs = true;
-        useUserPackages = true;
-        extraSpecialArgs = { inherit self inputs upkgs; };
-
         users.${user} =
           {
             pkgs,
@@ -62,29 +58,14 @@
           in
           {
             imports = [
-              self.homeModules.cli-tools
               self.homeModules.ghostty
-              self.homeModules.pueue
-
-              self.homeModules.shell
-              self.homeModules.scripts
-              self.homeModules.fish
 
               self.homeModules.mpv
-
-              self.homeModules.yazi
-
-              self.homeModules.editor
 
               self.homeModules.firefox-neo
               self.homeModules.zen-browser
 
               self.homeModules.environment
-
-              self.homeModules.lspmux
-
-              self.homeModules.cj
-              { programs.cj.enable = true; }
 
               self.homeModules.hyprland
               self.homeModules.noctalia
@@ -129,18 +110,6 @@
                   };
                 };
               }
-
-              self.homeModules.git
-              {
-                programs.git = {
-                  enable = true;
-                  settings.user = {
-                    name = "${user}";
-                    email = "selby@niko.ink";
-                  };
-                };
-              }
-              self.homeModules.starship
 
               {
                 # Plain Anki, no addons -- marki writes directly into the
@@ -194,17 +163,7 @@
               batsignal.enable = true;
             };
 
-            programs = {
-              nix-index = {
-                enable = true;
-              };
-              home-manager.enable = true;
-            };
-
             home = {
-              username = user;
-              homeDirectory = "/home/${user}";
-
               packages = with pkgs; [
                 upkgs.orca-slicer
                 upkgs.foliate
@@ -213,8 +172,6 @@
                 upkgs.trilium-desktop
 
                 upkgs.notion-app-enhanced
-
-                self.packages.${pkgs.stdenv.hostPlatform.system}.neovim
 
                 spotify
 
@@ -233,17 +190,11 @@
                 # For the one-time `freecad-mcp --pair-bridge`.
                 freecadMcp
 
-                usbutils
-                watchexec
                 quicksand
 
                 libratbag
                 piper
-
-                sops # should maybe source this package somewhere common.
               ];
-
-              stateVersion = "23.05";
             };
 
             # FreeCAD MCP for cj. The workbench is the half that runs inside
@@ -263,8 +214,6 @@
             };
 
             fonts.fontconfig.enable = true;
-
-            systemd.user.startServices = "sd-switch";
           };
       };
     };
