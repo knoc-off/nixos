@@ -228,7 +228,6 @@ in
       sops = {
         defaultSopsFile = ./secrets.yaml;
         secrets = {
-          "shell_environment/OPENROUTER_API_KEY".owner = user;
           "shell_environment/RHIZOME_TOKEN" = {
             owner = user;
             sopsFile = ../../modules/shared-secrets.yaml;
