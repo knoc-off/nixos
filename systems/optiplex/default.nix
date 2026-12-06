@@ -518,6 +518,13 @@ in
       # cj reads the key from /run/secrets/jev/api-key. Owner rather than the
       # `users` group jegrep.nix opens it to: tv is in that group.
       sops.secrets."jev/api-key".owner = "knoff";
+
+      # modules/shell.nix exports every shell_environment/ secret into knoff's
+      # shell; this one is what nvim's rhizome talks to notes.niko.ink with.
+      sops.secrets."shell_environment/RHIZOME_TOKEN" = {
+        owner = "knoff";
+        sopsFile = ../../modules/shared-secrets.yaml;
+      };
     }
 
     {
