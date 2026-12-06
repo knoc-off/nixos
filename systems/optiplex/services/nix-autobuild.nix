@@ -81,6 +81,7 @@ let
       pkgs.nix-eval-jobs
       pkgs.curl
       pkgs.coreutils
+      pkgs.jq
     ];
     text = ''
       state_dir=${escapeShellArg cfg.stateDir}
@@ -119,14 +120,28 @@ let
 
       export GIT_SSH_COMMAND=${sshWrapper}
 
+      notified=""
       notify() {
         local priority="$1" title="$2" message="$3"
+        notified=1
         curl -fsS \
           -H "Title: $title" \
           -H "Priority: $priority" \
           -H "Authorization: Bearer $(cat "$CREDENTIALS_DIRECTORY/ntfy-token")" \
           -d "$message" ${escapeShellArg "${cfg.ntfyUrl}/${cfg.ntfyTopic}"} || true
       }
+
+      # errexit means anything outside the build gate (clone, fetch, flake
+      # update, push) used to exit without a word: the 2026-10-12 run died on a
+      # gitlab 403 in `flake update` and nobody heard about it.
+      stage="git fetch"
+      on_exit() {
+        local rc=$?
+        if [ "$rc" -ne 0 ] && [ -z "$notified" ]; then
+          notify high "nix-autobuild: ERROR" "aborted (exit $rc) during $stage. See the journal on optiplex."
+        fi
+      }
+      trap on_exit EXIT
 
       if [ ! -d "$repo_dir/.git" ]; then
         git clone ${escapeShellArg cfg.repoUrl} "$repo_dir"
@@ -156,7 +171,13 @@ let
       # fresh host. Nothing is actually granted here, since the substituters
       # and keys that block names are already trusted system-wide in
       # modules/nix.nix.
-      ${escapeShellArg nix} flake update --accept-flake-config "$@"
+      #
+      # One retry: forge APIs (gitlab, github) hand out the odd 403/5xx, and a
+      # failed update writes no lock, so retrying is safe.
+      stage="nix flake update"
+      ${escapeShellArg nix} flake update --accept-flake-config "$@" \
+        || { sleep 60; ${escapeShellArg nix} flake update --accept-flake-config "$@"; }
+      stage="build"
       if [ "$#" -eq 0 ]; then
         update_summary="all inputs"
       else
@@ -170,12 +191,13 @@ let
       #
       # cacheJobs is per-host toplevels only, so nix-fast-build's own exit
       # code already says "every toplevel for this arch succeeded" -- no
-      # separate verdict computation needed. Per-attr detail (which toplevel,
-      # which phase) lives in $run_dir/<arch>.json for post-mortem; the
-      # notification only names the failing arch.
+      # separate verdict computation needed. Per-attr detail lives in
+      # $run_dir/<arch>.json, and the full output in $run_dir/<arch>.log.
       failed_arches=""
       build_arch() {
         local arch="$1"
+        # pipefail (writeShellApplication) keeps nix-fast-build's exit code
+        # through the tee.
         nix-fast-build \
           --nix ${escapeShellArg nix} \
           --flake ".#cacheJobs.$arch" \
@@ -188,7 +210,24 @@ let
           --eval-max-memory-size ${toString cfg.evalMaxMemoryMiB} \
           --out-link "$run_dir/$arch" \
           --result-file "$run_dir/$arch.json" \
+          2>&1 | tee "$run_dir/$arch.log" \
           || failed_arches="$failed_arches $arch"
+      }
+
+      # What actually broke, for the notification. The result JSON only says
+      # "build exited with 1" for a toplevel, so build roots come from the log
+      # (the derivations whose own builder failed, not "N dependencies
+      # failed"); eval errors keep their last line, which is the message.
+      failure_causes() {
+        local arch
+        for arch in $failed_arches; do
+          jq -r '.results[] | select(.success == false and .type == "EVAL")
+            | "eval \(.attr): \(.error | split("\n") | map(select(test("\\S"))) | last | sub("^\\s+"; ""))"' \
+            "$run_dir/$arch.json" || true
+          { grep -A1 "^error: Cannot build" "$run_dir/$arch.log" \
+            | grep -B1 "Reason: builder failed" \
+            | sed -nE "s|^error: Cannot build '/nix/store/[a-z0-9]{32}-(.*)\.drv'.*|build $arch: \1|p"; } || true
+        done | sort -u | head -c 3000
       }
 
       build_arch x86_64-linux
@@ -210,6 +249,7 @@ let
       # Publish gate: every per-host toplevel must have succeeded.
       if [ -z "$failed_arches" ]; then
         verdict="all toplevels ok"
+        stage="publish"
         git add flake.lock
         # No --allow-empty: `built` should only move when the lock actually
         # changed, so its history stays a log of real bumps and clients can
@@ -237,7 +277,8 @@ let
       else
         verdict="failed arches:$failed_arches"
         notify high "nix-autobuild: FAILED" \
-          "$update_summary not published. $verdict. See $run_dir on optiplex."
+          "$update_summary not published. $verdict. See $run_dir on optiplex.
+      $(failure_causes)"
         exit 1
       fi
     '';

@@ -21,6 +21,11 @@ let
     overlays = [
       inputs.nixneovimplugins.overlays.default
       neovim-plugins.overlay
+      # hadolint 2.15.1 on nixos-unstable fails to build (spdx and
+      # language-docker: Cabal-8010, missing Cabal-syntax) and took every
+      # desktop toplevel down with it in nix-autobuild. Stable's 2.14.0 is cached.
+      # TODO: drop once nixos-unstable's hadolint builds again.
+      (_: _: { inherit (pkgs) hadolint; })
     ];
   };
 
