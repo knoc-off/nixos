@@ -97,16 +97,21 @@ pub fn resolve_path(notes: &HashMap<String, Entry>, note_id: &str) -> Vec<String
         .collect()
 }
 
-/// Every note in `notes`, each with its resolved ancestor path.
+/// Every note in `notes`, each with its resolved ancestor path, shallowest
+/// first. The picker breaks ties between equally good matches by this
+/// order, so typing `ideas` puts the Ideas note above its children (which
+/// match through their path) instead of in `HashMap` order.
 pub fn list(notes: &HashMap<String, Entry>) -> Vec<Listed> {
-    notes
+    let mut out: Vec<Listed> = notes
         .iter()
         .map(|(note_id, entry)| Listed {
             note_id: note_id.clone(),
             title: entry.title.clone(),
             path: resolve_path(notes, note_id),
         })
-        .collect()
+        .collect();
+    out.sort_by_cached_key(|l| (l.path.len(), l.path.clone(), l.title.clone(), l.note_id.clone()));
+    out
 }
 
 /// One note, with its resolved ancestor path -- the single-note form of
@@ -140,6 +145,50 @@ pub struct Child {
     /// the read used by `browse`, which offers its own show/hide toggle)
     /// rather than baking the default in here.
     pub archived: bool,
+    /// The note's `#color` label: Trilium colours the note's title with it in
+    /// its own tree, so the browser does too. Any CSS colour as written.
+    pub color: Option<String>,
+}
+
+/// `entry`'s `#color` label value, if it has a non-empty one.
+pub fn color_of(entry: &Entry) -> Option<String> {
+    entry
+        .attributes
+        .iter()
+        .find(|a| a.is_label() && a.name == "color" && !a.value.is_empty())
+        .map(|a| a.value.clone())
+}
+
+/// `note_id`'s own labels and relations as one-line tags for the browser's
+/// preview: `#name`, `#name=value`, `~name=Target Title`. Leaves out
+/// Trilium's bookkeeping relations, what the browser already shows another
+/// way (`#archived`, `#color`) or not at all (`#iconClass`), and promoted
+/// attribute definitions (`#label:foo`), which describe children, not this.
+pub fn tags(notes: &HashMap<String, Entry>, note_id: &str) -> Vec<String> {
+    const SHOWN_ELSEWHERE: &[&str] = &["archived", "color", "iconClass"];
+    let Some(entry) = notes.get(note_id) else {
+        return Vec::new();
+    };
+    entry
+        .attributes
+        .iter()
+        .filter(|a| {
+            !is_system_relation(a)
+                && !(a.is_label() && SHOWN_ELSEWHERE.contains(&a.name.as_str()))
+                && !a.name.starts_with("label:")
+                && !a.name.starts_with("relation:")
+        })
+        .map(|a| {
+            if a.is_relation() {
+                let target = notes.get(&a.value).map_or(a.value.as_str(), |t| t.title.as_str());
+                format!("~{}={target}", a.name)
+            } else if a.value.is_empty() {
+                format!("#{}", a.name)
+            } else {
+                format!("#{}={}", a.name, a.value)
+            }
+        })
+        .collect()
 }
 
 /// Every note that lists `note_id` as a parent, in Trilium's own child
@@ -198,6 +247,7 @@ pub fn children(notes: &HashMap<String, Entry>, note_id: &str) -> Vec<Child> {
                 .attributes
                 .iter()
                 .any(|a| a.is_label() && a.name == "archived"),
+            color: color_of(entry),
         })
         .collect()
 }
@@ -382,24 +432,50 @@ pub fn search(
     if query.is_empty() {
         return Vec::new();
     }
-    let mut scored: Vec<(u8, usize, Listed)> = list(notes)
+    let mut scored: Vec<(u8, bool, usize, Listed)> = list(notes)
         .into_iter()
         .filter(|listed| !(skip_days && is_day_note(&notes[&listed.note_id])))
         .filter_map(|listed| {
             let rank = rank(&listed, &query)?;
+            let journal = is_journal(&notes[&listed.note_id]);
             let depth = listed.path.len();
-            Some((rank, depth, listed))
+            Some((rank, journal, depth, listed))
         })
         .collect();
-    scored.sort_by(|(a_rank, a_depth, a), (b_rank, b_depth, b)| {
+    scored.sort_by(|(a_rank, a_journal, a_depth, a), (b_rank, b_journal, b_depth, b)| {
         a_rank
             .cmp(b_rank)
+            // A journal note is findable but never ahead of an ordinary note
+            // that matched as well: "july" gives a note about July, then
+            // every July, then what is merely filed under one (a worse rank).
+            // Also puts them first in line to fall off `limit`.
+            .then_with(|| a_journal.cmp(b_journal))
             .then_with(|| a_depth.cmp(b_depth))
             .then_with(|| a.title.len().cmp(&b.title.len()))
+            // Same title, different place -- every "07 - July": newest year first.
+            .then_with(|| b.path.cmp(&a.path))
             .then_with(|| a.note_id.cmp(&b.note_id))
     });
     scored.truncate(limit);
-    scored.into_iter().map(|(_, _, listed)| listed).collect()
+    scored.into_iter().map(|(.., listed)| listed).collect()
+}
+
+/// Whether Trilium made this note as part of its journal: the calendar root
+/// or a year, quarter, month, week or day under it (the labels come from
+/// Trilium's `date_notes.ts`). Notes filed *under* one are ordinary notes.
+fn is_journal(entry: &Entry) -> bool {
+    const LABELS: [&str; 6] = [
+        "calendarRoot",
+        "yearNote",
+        "quarterNote",
+        "monthNote",
+        "weekNote",
+        "dateNote",
+    ];
+    entry
+        .attributes
+        .iter()
+        .any(|a| a.is_label() && LABELS.contains(&a.name.as_str()))
 }
 
 /// Whether Trilium made this note as a day of its journal (the label comes
@@ -612,6 +688,11 @@ impl Index {
     }
 
     /// See the free function of the same name.
+    pub fn tags(&self, note_id: &str) -> Vec<String> {
+        tags(&self.notes.read().expect("index lock poisoned"), note_id)
+    }
+
+    /// See the free function of the same name.
     pub fn parents(&self, note_id: &str) -> Vec<(String, String)> {
         parents(&self.notes.read().expect("index lock poisoned"), note_id)
     }
@@ -738,6 +819,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn tags_show_what_a_person_set_and_name_relation_targets() {
+        let mut notes = tree();
+        let mut carla = entry("Carla", &["work"]);
+        carla.attributes = vec![
+            attr("label", "knowFrom", "work"),
+            attr("label", "person", ""),
+            attr("relation", "boyfriend", "alpha"),
+            attr("relation", "gone", "missing"),
+            attr("label", "iconClass", "bx bx-user"),
+            attr("label", "archived", ""),
+            attr("label", "label:knowFrom", "promoted,single,text"),
+            attr("relation", "internalLink", "alpha"),
+        ];
+        notes.insert("carla".to_string(), carla);
+        assert_eq!(
+            tags(&notes, "carla"),
+            ["#knowFrom=work", "#person", "~boyfriend=Alpha", "~gone=missing"]
+        );
+        assert!(tags(&notes, "nope").is_empty());
+    }
+
     fn tree() -> HashMap<String, Entry> {
         let mut notes = HashMap::new();
         notes.insert("work".to_string(), entry("Work", &["root"]));
@@ -803,16 +906,14 @@ mod tests {
     }
 
     #[test]
-    fn list_pairs_every_note_with_its_resolved_path() {
-        let mut results = list(&tree());
-        results.sort_by(|a, b| a.note_id.cmp(&b.note_id));
+    fn list_pairs_every_note_with_its_resolved_path_shallowest_first() {
         assert_eq!(
-            results,
+            list(&tree()),
             vec![
                 Listed {
-                    note_id: "alpha".to_string(),
-                    title: "Alpha".to_string(),
-                    path: vec!["Work".to_string(), "Projects".to_string()],
+                    note_id: "work".to_string(),
+                    title: "Work".to_string(),
+                    path: vec![],
                 },
                 Listed {
                     note_id: "projects".to_string(),
@@ -820,9 +921,9 @@ mod tests {
                     path: vec!["Work".to_string()],
                 },
                 Listed {
-                    note_id: "work".to_string(),
-                    title: "Work".to_string(),
-                    path: vec![],
+                    note_id: "alpha".to_string(),
+                    title: "Alpha".to_string(),
+                    path: vec!["Work".to_string(), "Projects".to_string()],
                 },
             ]
         );
@@ -1061,6 +1162,34 @@ mod tests {
         // A month has no `[[tomorrow`-style phrase, so the menu must find it
         // (next to the idea, which matches by its path).
         assert_eq!(ids("11 - nov", true), ["idea", "month"]);
+    }
+
+    #[test]
+    fn search_puts_a_journal_note_after_ordinary_notes_that_match_as_well() {
+        let mut notes = HashMap::new();
+        notes.insert("journal".to_string(), entry("Journal", &["root"]));
+        for year in ["2024", "2025"] {
+            notes.insert(year.to_string(), entry(year, &["journal"]));
+            notes.insert(
+                format!("july{year}"),
+                entry_with_attrs(
+                    "07 - July",
+                    &[year],
+                    vec![attr("label", "monthNote", "")],
+                ),
+            );
+        }
+        notes.insert("plan".to_string(), entry("July plan", &["root"]));
+        // Deeper than the months, which would otherwise put it after them.
+        notes.insert("misc".to_string(), entry("Misc", &["2024"]));
+        notes.insert("recap".to_string(), entry("Recap of July", &["misc"]));
+        notes.insert("idea".to_string(), entry("Idea", &["july2024"]));
+
+        let ids: Vec<String> = search(&notes, "july", 10, true)
+            .into_iter()
+            .map(|l| l.note_id)
+            .collect();
+        assert_eq!(ids, ["plan", "recap", "july2025", "july2024", "idea"]);
     }
 
     #[test]

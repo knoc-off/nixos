@@ -164,6 +164,26 @@ eq(
 )
 
 -- ---------------------------------------------------------------------------
+-- The cursor line shows the raw link; its `id|` is dimmed, its title is not.
+-- Through the real `attach`: the cursor's line needs no title, so no server.
+-- ---------------------------------------------------------------------------
+
+do
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "we played [[IZKhgvV9UzTs|Yokohama]] and [[abc]]" })
+  vim.api.nvim_set_current_buf(buf)
+  links.attach(buf, nil)
+  local line = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
+  local dimmed = {}
+  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+    if mark[4].hl_group == "RhizomeLinkId" then
+      table.insert(dimmed, line:sub(mark[3] + 1, mark[4].end_col))
+    end
+  end
+  eq(table.concat(dimmed, ","), "IZKhgvV9UzTs|,abc", "cursor line: only `id|` is dimmed")
+end
+
+-- ---------------------------------------------------------------------------
 -- link_at: the column arithmetic the jump commands depend on. `stored_col`
 -- shares that arithmetic, so a bug here is a bug in placement.
 -- ---------------------------------------------------------------------------

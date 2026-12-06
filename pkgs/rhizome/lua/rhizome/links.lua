@@ -41,6 +41,23 @@ local function cache_for(bufnr)
   return cache
 end
 
+--- A highlight group colouring text with a Trilium `#color` value -- any
+--- colour Neovim knows by name or as `#rrggbb` -- or nil for one it does not
+--- (`rgb(...)` and the like). `underline` for links, which keep theirs.
+--- Set on every call, so it survives a colorscheme change.
+function M.color_group(color, underline)
+  if type(color) ~= "string" or color == "" then
+    return nil
+  end
+  local rgb = vim.api.nvim_get_color_by_name(color)
+  if rgb == -1 then
+    return nil
+  end
+  local name = ("RhizomeColor%06x%s"):format(rgb, underline and "Link" or "")
+  vim.api.nvim_set_hl(0, name, { fg = rgb, underline = underline or nil })
+  return name
+end
+
 --- Drop cached titles and repaint. With a `bufnr`, only that buffer; with
 --- none, every attached buffer -- used after a rename, since any open
 --- buffer anywhere could hold a link to the note that changed.
@@ -214,18 +231,26 @@ end
 local function render(bufnr, client, skip_line)
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
 
+  local cache = cache_for(bufnr)
+  vim.api.nvim_buf_clear_namespace(bufnr, NAMESPACE, 0, -1)
+
   local by_line = {}
   for lnum, line in ipairs(lines) do
-    if lnum - 1 ~= skip_line then
-      local links = links_on_line(line)
-      if #links > 0 then
-        by_line[lnum - 1] = links
-      end
+    local links = links_on_line(line)
+    for _, link in ipairs(links) do
+      -- Dim the `id|` wherever the raw link shows (the cursor line, or every
+      -- line with concealing off), so the title reads first. Under a
+      -- concealed link it is simply not seen.
+      pcall(vim.api.nvim_buf_set_extmark, bufnr, NAMESPACE, lnum - 1, link.start_col + 2, {
+        end_col = link.stored_col or (link.end_col - 2),
+        hl_group = "RhizomeLinkId",
+      })
+    end
+    if lnum - 1 ~= skip_line and #links > 0 then
+      by_line[lnum - 1] = links
     end
   end
 
-  local cache = cache_for(bufnr)
-  vim.api.nvim_buf_clear_namespace(bufnr, NAMESPACE, 0, -1)
   local missing = place(bufnr, by_line, cache)
   if #missing == 0 then
     return
@@ -241,11 +266,12 @@ local function render(bufnr, client, skip_line)
     end
     local fetched = {}
     for _, target in ipairs(missing) do
-      local title = titles[target]
-      if title == nil or title == vim.NIL then
+      local note = titles[target]
+      if type(note) ~= "table" then
         cache[target] = { text = "[missing note]", group = "RhizomeLinkBroken" }
       else
-        cache[target] = { text = title, group = "RhizomeLink" }
+        -- Drawn in the note's `#color`, the way Trilium draws its links.
+        cache[target] = { text = note.title, group = M.color_group(note.color, true) or "RhizomeLink" }
       end
       fetched[target] = true
     end
@@ -260,6 +286,7 @@ end
 function M.attach(bufnr, client)
   vim.cmd.highlight({ "default", "link", "RhizomeLink", "Underlined" })
   vim.cmd.highlight({ "default", "link", "RhizomeLinkBroken", "ErrorMsg" })
+  vim.cmd.highlight({ "default", "link", "RhizomeLinkId", "Comment" })
 
   local group = vim.api.nvim_create_augroup("rhizome-links-" .. bufnr, { clear = true })
   local last_line
@@ -279,7 +306,9 @@ function M.attach(bufnr, client)
     redraw()
   end
 
-  vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "TextChanged", "TextChangedI" }, {
+  -- WinEnter: another window on this buffer has its cursor on another line,
+  -- which Vim reveals (`concealcursor` is empty).
+  vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "TextChanged", "TextChangedI", "WinEnter" }, {
     group = group,
     buffer = bufnr,
     callback = redraw_if_moved,

@@ -316,6 +316,17 @@ in
         MiniPickMatchMarked = {
           fg = "$orange";
         };
+
+        # rhizome's note browser: the selection as mini.pick draws it, and the
+        # note the current level is, quieter, in the column above. No fg, so a
+        # note's own colour shows through.
+        RhizomeBrowseCursor = {
+          bg = "$bg3";
+          fmt = "bold";
+        };
+        RhizomeBrowseTrail = {
+          bg = "$bg2";
+        };
         MiniPickMatchRanges = {
           fg = "$orange";
         };

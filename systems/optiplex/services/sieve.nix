@@ -19,7 +19,7 @@ in
   };
 
   services.sieve = {
-    enable = true;
+    enable = false;
     listenAddr = "127.0.0.1:${toString port}";
     environmentFile = config.sops.templates."sieve.env".path;
     settings = {

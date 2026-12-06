@@ -31,6 +31,7 @@ in
 
         secrets = {
           "services/ntfy/publish-token".sopsFile = ../../modules/shared-secrets.yaml;
+          "jev/api-key".sopsFile = ../../modules/shared-secrets.yaml;
           "services/minecraft/RCON_PASSWORD" = { };
           "services/nix-autobuild/deploy-key" = { };
           "services/nix-autobuild/private-deploy-key" = { };

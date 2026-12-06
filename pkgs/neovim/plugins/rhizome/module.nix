@@ -160,6 +160,16 @@ in
       '';
     };
 
+    browseOut = mkOption {
+      type = types.ints.unsigned;
+      default = 0;
+      description = ''
+        How many levels out from the current note `:Rhizome browse` opens:
+        0 inside it (its children), 1 among its siblings, 2 among its
+        parent's siblings, ... `:Rhizome browse <n>` overrides it once.
+      '';
+    };
+
     # One option per entry of `keymapSpecs`, e.g. `keymaps.browse`.
     keymaps = {
       enable = mkEnableOption "default rhizome keymaps" // {
@@ -200,13 +210,22 @@ in
           token_cmd = ${tokenCommandLua},
           soft_wrap = ${lib.boolToString cfg.softWrap},
           link_titles = ${lib.boolToString cfg.linkTitles},
+          browse_out = ${toString cfg.browseOut},
         })
       '';
 
     # What typing a link needs from blink.cmp, when that is the completion
-    # plugin. Both hooks are no-ops outside a note; see `typing_link` and
-    # `blink_blocked_trigger_characters` in the plugin for the why.
+    # plugin. The hooks are no-ops outside a note; see `typing_link`,
+    # `blink_blocked_trigger_characters` and `blink_sort` in the plugin for
+    # the why.
     plugins.blink-cmp.settings = mkIf config.plugins.blink-cmp.enable {
+      # Notes in the order the server ranked them, which knows a note the
+      # query names from one filed under it; blink's own sorts follow.
+      fuzzy.sorts = [
+        (lib.nixvim.mkRaw "function(a, b) return require('rhizome').blink_sort(a, b) end")
+        "score"
+        "sort_text"
+      ];
       # Keep the menu open across a space inside `[[`, so `[[john doe` and
       # `[[3 days from now` complete as one query.
       completion.trigger.show_on_blocked_trigger_characters = lib.nixvim.mkRaw "function() return require('rhizome').blink_blocked_trigger_characters() end";

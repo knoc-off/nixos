@@ -275,6 +275,20 @@ in
 
   programs.localsend.enable = true;
 
+  # The browser-exec userscript library, for Violentmonkey on the phone: open
+  # http://framework13.tail.niko.ink:8787/ and tap a script to install it;
+  # Violentmonkey then polls that URL for updates. Tailnet-only through the
+  # firewall rule below.
+  services.static-web-server = {
+    enable = true;
+    root = "/home/${user}/.local/share/browser-exec/userscripts";
+    configuration.general = {
+      directory-listing = true;
+      # The default sends max-age=1y for .js, which would hide every update.
+      cache-control-headers = false;
+    };
+  };
+
   networking = {
     firewall = {
       enable = true;
@@ -290,7 +304,10 @@ in
         38071
         53317
       ];
-      interfaces.tailscale0.allowedTCPPorts = [ 8080 ];
+      interfaces.tailscale0.allowedTCPPorts = [
+        8080
+        8787 # static-web-server (userscripts)
+      ];
       interfaces.wlp1s0.allowedTCPPorts = [ 8080 ];
       #extraCommands = ''
       #  iptables -A INPUT -p tcp --dport 22000 -s niko.ink -j ACCEPT

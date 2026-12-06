@@ -98,6 +98,20 @@
             return { "lsp", "snippets", "buffer", "path" }
           end
         '';
+        # friendly-snippets registers global.json for both "markdown" (and
+        # plaintext/tex/html) and "all", so LuaSnip holds two copies of each
+        # and blink lists both there. Keep the first.
+        providers.snippets.transform_items = lib.nixvim.mkRaw ''
+          function(_, items)
+            local seen = {}
+            return vim.tbl_filter(function(item)
+              local key = item.label .. "\0" .. (item.insertText or "")
+              if seen[key] then return false end
+              seen[key] = true
+              return true
+            end, items)
+          end
+        '';
       };
 
       cmdline = {
@@ -108,7 +122,7 @@
         ];
         # Stock cmdline preset: <Tab> reveals+inserts then cycles (menu stays
         # open), <S-Tab> cycles back, arrows / <C-n>/<C-p> navigate, <C-y> accept,
-        # <C-e> cancel. <CR> is "accept" (not accept_and_enter): if an item is
+        # <C-e> cancel (arrows: see below). <CR> is "accept" (not accept_and_enter): if an item is
         # selected it just fills the command line without running it, so a typo
         # or an auto-picked match never gets executed by accident -- press <CR>
         # again to actually run it. With nothing selected, <CR> falls back to a
@@ -117,6 +131,19 @@
           preset = "cmdline";
           "<CR>" = [
             "accept"
+            "fallback"
+          ];
+          # The preset selects with <Left>/<Right>; keep those for moving the
+          # cursor and select with <Up>/<Down>, which recall history when the
+          # menu is closed.
+          "<Left>" = false;
+          "<Right>" = false;
+          "<Up>" = [
+            "select_prev"
+            "fallback"
+          ];
+          "<Down>" = [
+            "select_next"
             "fallback"
           ];
         };

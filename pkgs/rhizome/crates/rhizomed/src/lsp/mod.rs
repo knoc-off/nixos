@@ -198,6 +198,7 @@ impl Server {
             "rhizome/notes" => self.notes(&params),
             "rhizome/children" => self.children(&params),
             "rhizome/parents" => self.parents(&params),
+            "rhizome/preview" => self.preview(&params),
             "rhizome/reindex" => self.reindex(),
             "rhizome/metadataDocument" => self.metadata_document(&params),
             "rhizome/metadataSchema" => self.metadata_schema(&params),
@@ -523,6 +524,11 @@ impl Server {
         let title = params["title"]
             .as_str()
             .context("rename requires a title")?;
+        // For `:Rhizome undo`.
+        let previous = match self.index.listed(&note_id) {
+            Some(listed) => listed.title,
+            None => self.client.note(&note_id)?.title,
+        };
         let note = self.client.rename(&note_id, title)?;
 
         self.titles
@@ -531,7 +537,7 @@ impl Server {
         if let Some(document) = self.documents.get_mut(&format!("trilium://{note_id}")) {
             document.title = note.title.clone();
         }
-        Ok(json!({ "noteId": note.note_id, "title": note.title }))
+        Ok(json!({ "noteId": note.note_id, "title": note.title, "previousTitle": previous }))
     }
 
     /// The metadata pop-out's text for a note. Registers the pop-out as an
@@ -702,9 +708,15 @@ impl Server {
             .as_str()
             .context("create requires a title")?;
         let note_type = params["type"].as_str().unwrap_or("text");
+        // Optional buffer text (an extracted selection), converted like a save
+        // of a note that had no blocks yet.
+        let content = params["content"]
+            .as_str()
+            .map(|text| buffer::parse(text, &Segments::default()))
+            .unwrap_or_default();
         let created = self
             .client
-            .create_note(parent_note_id, title, note_type, "")?;
+            .create_note(parent_note_id, title, note_type, &content)?;
         self.index.upsert(&created.note);
         Ok(json!({
             "noteId": created.note.note_id,
@@ -732,10 +744,16 @@ impl Server {
         let parent_note_id = params["parentNoteId"]
             .as_str()
             .context("clone requires a parentNoteId")?;
+        let already = self
+            .client
+            .note(&note_id)?
+            .parent_note_ids
+            .iter()
+            .any(|id| id == parent_note_id);
         self.client.create_branch(&note_id, parent_note_id)?;
         let note = self.client.note(&note_id)?;
         self.index.upsert(&note);
-        Ok(note_summary(&note))
+        Ok(with_changed(note_summary(&note), !already))
     }
 
     /// Move `note_id` from `fromParentNoteId` to `toParentNoteId`: create the
@@ -752,6 +770,11 @@ impl Server {
         let to_parent_id = params["toParentNoteId"]
             .as_str()
             .context("move requires a toParentNoteId")?;
+        // Creating the "new" branch would just update the old one, and deleting
+        // the old one would then take the note's only placement with it.
+        if from_parent_id == to_parent_id {
+            bail!("the note is already there");
+        }
         self.client.create_branch(&note_id, to_parent_id)?;
         self.delete_verified_branch(from_parent_id, &note_id)?;
         let note = self.client.note(&note_id)?;
@@ -798,33 +821,34 @@ impl Server {
     fn archive_note(&mut self, params: &Value) -> Result<Value> {
         let note_id = self.note_id_of(params)?;
         let note = self.client.note(&note_id)?;
-        if !note
+        let changed = !note
             .attributes
             .iter()
-            .any(|a| a.is_label() && a.name == "archived")
-        {
+            .any(|a| a.is_label() && a.name == "archived");
+        if changed {
             self.client
                 .create_attribute(&note_id, "label", "archived", "", false)?;
         }
         let note = self.client.note(&note_id)?;
         self.index.upsert(&note);
-        Ok(note_summary(&note))
+        Ok(with_changed(note_summary(&note), changed))
     }
 
     /// Remove `#archived`, idempotently.
     fn unarchive_note(&mut self, params: &Value) -> Result<Value> {
         let note_id = self.note_id_of(params)?;
         let note = self.client.note(&note_id)?;
-        if let Some(attribute) = note
+        let archived = note
             .attributes
             .iter()
-            .find(|a| a.is_label() && a.name == "archived")
-        {
+            .find(|a| a.is_label() && a.name == "archived");
+        let changed = archived.is_some();
+        if let Some(attribute) = archived {
             self.client.delete_attribute(&attribute.attribute_id)?;
         }
         let note = self.client.note(&note_id)?;
         self.index.upsert(&note);
-        Ok(note_summary(&note))
+        Ok(with_changed(note_summary(&note), changed))
     }
 
     /// Confirm a branch actually connects `parent_note_id` and `note_id`
@@ -1041,22 +1065,28 @@ impl Server {
         found
     }
 
-    /// A short preview of a linked note's content, for hover. `None` for
+    /// A note's buffer text, for hover and the browser's preview. `None` for
     /// note types where "content" is not meaningful prose (images, files,
-    /// search notes, ...), and on any fetch error -- hover degrades to just
-    /// the title rather than surfacing a failure the user did not ask for.
-    fn hover_preview(&mut self, note_id: &str) -> Option<String> {
+    /// search notes, ...), and on any fetch error -- both degrade to showing
+    /// less rather than surfacing a failure the user did not ask for.
+    fn note_text(&mut self, note_id: &str) -> Option<String> {
         let note_type = self.client.note(note_id).ok()?.note_type;
         if !matches!(note_type.as_str(), "text" | "code") {
             return None;
         }
-        truncate_preview(&self.rendered(note_id).ok()?, HOVER_PREVIEW_LINES)
+        self.rendered(note_id).ok()
+    }
+
+    /// A short preview of a linked note's content, for hover.
+    fn hover_preview(&mut self, note_id: &str) -> Option<String> {
+        truncate_preview(&self.note_text(note_id)?, HOVER_PREVIEW_LINES)
     }
 
     /// Live titles for a batch of note ids, for rendering `[[id|...]]` links
     /// as their current title rather than whatever text is frozen in the
     /// link -- Trilium itself treats that stored text as disposable, always
     /// overwriting it with the live title when it renders a reference link.
+    /// Each comes with the note's `#color`, which Trilium also draws links in.
     fn batch_titles(&mut self, params: &Value) -> Result<Value> {
         let ids = params["noteIds"]
             .as_array()
@@ -1064,13 +1094,14 @@ impl Server {
         let mut out = serde_json::Map::new();
         for id in ids {
             let Some(id) = id.as_str() else { continue };
-            out.insert(
-                id.to_string(),
-                match self.title_of(id) {
-                    Some(title) => Value::String(title),
-                    None => Value::Null,
-                },
-            );
+            let entry = match self.title_of(id) {
+                Some(title) => json!({
+                    "title": title,
+                    "color": self.index.get(id).as_ref().and_then(index::color_of),
+                }),
+                None => Value::Null,
+            };
+            out.insert(id.to_string(), entry);
         }
         Ok(Value::Object(out))
     }
@@ -1123,6 +1154,17 @@ impl Server {
             .map(|(id, title)| trail_summary(&id, &title))
             .collect();
         Ok(json!({ "noteId": note_id, "title": title, "trail": trail, "children": items }))
+    }
+
+    /// A note's buffer text for the browser's preview column. Read-only, like
+    /// `rendered`: an open note's unsaved copy wins, others are cached by
+    /// `blobId`, and nothing is added to `documents`. `tags` from the index.
+    fn preview(&mut self, params: &Value) -> Result<Value> {
+        let note_id = self.note_id_of(params)?;
+        let text = self
+            .note_text(&note_id)
+            .unwrap_or_else(|| "(nothing to show as text)".to_string());
+        Ok(json!({ "text": text, "tags": self.index.tags(&note_id) }))
     }
 
     /// `note_id`'s own immediate parents -- for a buffer-bound move/unlink
@@ -1935,7 +1977,8 @@ impl Server {
 
 /// The menu behind `[[typed` and `@typed`: the matching `notes`, then the day
 /// `typed` names if it reads as a date ("3 days from now"), then an offer to
-/// create a child note with that title.
+/// create a note with that title -- placed wherever the user then picks,
+/// starting from `parent_note_id`, the note being edited.
 ///
 /// Browsing the menu never creates anything: the date and create items only
 /// delete what was typed, and a client-side `command` (registered in Lua, run
@@ -1958,13 +2001,17 @@ fn link_items(
             // rather than `label`, using its own matcher rather than
             // `index::search` -- see `slug_path` for why this is the shape
             // that lets it. `sortText` carries the server's own ranking
-            // through as a tiebreak once blink's own score is equal.
+            // through: the whole menu's order where the client sorts by it
+            // (`blink_sort` in the Lua plugin), else only a tiebreak once
+            // blink's own score is equal. Every item here has one, so that
+            // order is total: the date (`0`), these, then the offers to
+            // create (`2`, `3`).
             let mut item = json!({
                 "label": note.title,
                 "kind": 17,
                 "detail": note.note_id,
                 "filterText": slug_path(&note.path, &note.title),
-                "sortText": format!("{rank:04}"),
+                "sortText": format!("1{rank:04}"),
                 "textEdit": {
                     "range": range,
                     "newText": format!("[[{}|{}]]", note.note_id, note.title),
@@ -1983,24 +2030,33 @@ fn link_items(
 
     let title = typed.trim();
     if !title.is_empty() && !notes.iter().any(|n| n.title.eq_ignore_ascii_case(title)) {
-        items.push(json!({
-            "label": format!("+ Create '{title}' under this note"),
-            "kind": 14,
-            // Without this blink.cmp filters on the label, which what was
-            // typed almost never fuzzy-matches, and the item vanishes.
-            "filterText": typed,
-            // blink.cmp reads this off the item: an exact `filterText` match
-            // would otherwise rank the offer above every real note, where a
-            // stray accept creates a note nobody asked for. Other clients
-            // ignore the field.
-            "score_offset": -1000,
-            "textEdit": { "range": range, "newText": "" },
-            "command": {
-                "title": "create child note",
-                "command": "rhizome.createChild",
-                "arguments": [{ "title": title, "parentNoteId": parent_note_id }],
-            },
-        }));
+        // Two offers: pick where it goes (the browser, in Lua), or straight
+        // under the note being edited.
+        let offers = [
+            (format!("+ Create '{title}'..."), "rhizome.createPlaced", json!({ "title": title, "noteId": parent_note_id })),
+            (
+                format!("+ Create '{title}' under this note"),
+                "rhizome.createChild",
+                json!({ "title": title, "parentNoteId": parent_note_id }),
+            ),
+        ];
+        for (i, (label, command, argument)) in offers.into_iter().enumerate() {
+            items.push(json!({
+                "label": label,
+                "kind": 14,
+                // Without this blink.cmp filters on the label, which what was
+                // typed almost never fuzzy-matches, and the item vanishes.
+                "filterText": typed,
+                // blink.cmp reads this off the item: an exact `filterText`
+                // match would otherwise rank the offer above every real note,
+                // where a stray accept creates a note nobody asked for. Other
+                // clients ignore the field.
+                "score_offset": -1000,
+                "sortText": format!("{}", 2 + i),
+                "textEdit": { "range": range, "newText": "" },
+                "command": { "title": "create note", "command": command, "arguments": [argument] },
+            }));
+        }
     }
     items
 }
@@ -2013,6 +2069,9 @@ fn date_item(phrase: &str, date: chrono::NaiveDate, range: &Value) -> Value {
         "labelDetails": { "description": date.format("%a %-d %b %Y").to_string() },
         "kind": 15,
         "detail": "day note",
+        // First: a phrase that reads as a date most likely means that day,
+        // and "nov 20" also matches every note filed under a November 20.
+        "sortText": "0",
         "textEdit": { "range": range, "newText": "" },
         "command": {
             "title": "insert date note link",
@@ -2113,6 +2172,13 @@ fn html_fence_id(line: &str) -> Option<&str> {
     rest.strip_prefix("=html").map(str::trim)
 }
 
+/// `summary` plus whether the mutation changed anything (false: it was
+/// already so), which tells `:Rhizome undo` there is nothing to reverse.
+fn with_changed(mut summary: Value, changed: bool) -> Value {
+    summary["changed"] = Value::Bool(changed);
+    summary
+}
+
 fn note_summary(note: &Note) -> Value {
     json!({
         "noteId": note.note_id,
@@ -2141,6 +2207,7 @@ fn child_summary(child: &Child) -> Value {
         "childCount": child.child_count,
         "cloneCount": child.clone_count,
         "archived": child.archived,
+        "color": child.color,
     })
 }
 
@@ -2484,10 +2551,10 @@ mod tests {
                 .collect()
         };
 
-        // A partial title: the note, then the offer to create what was typed.
+        // A partial title: the note, then the offers to create what was typed.
         assert_eq!(
             labels("john", std::slice::from_ref(&john)),
-            ["John Doe", "+ Create 'john' under this note"]
+            ["John Doe", "+ Create 'john'...", "+ Create 'john' under this note"]
         );
         // The full title already exists, so there is nothing to create.
         assert_eq!(
@@ -2504,10 +2571,27 @@ mod tests {
             "3 days from now"
         );
         assert_eq!(
-            items[1]["command"]["arguments"][0]["parentNoteId"],
+            items[1]["command"]["arguments"][0]["noteId"],
             "parent"
         );
         assert_eq!(items[1]["filterText"], "3 days from now ");
+        assert_eq!(items[2]["command"]["command"], "rhizome.createChild");
+        assert_eq!(
+            items[2]["command"]["arguments"][0]["parentNoteId"],
+            "parent"
+        );
+
+        // Sorted by `sortText`: the date, the notes as ranked, then creation.
+        let order = |typed: &str, notes: &[Listed]| -> Vec<String> {
+            link_items(typed, notes, &range, "parent", now)
+                .iter()
+                .map(|item| item["sortText"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(
+            order("tomorrow", &[john.clone(), john.clone()]),
+            ["10000", "10001", "0", "2", "3"]
+        );
     }
 
     #[test]
@@ -2533,6 +2617,7 @@ mod tests {
             child_count: 3,
             clone_count: 1,
             archived: false,
+            color: Some("#ff8800".to_string()),
         };
         let summary = child_summary(&child);
         assert_eq!(summary["noteId"], "abc123");
@@ -2540,6 +2625,7 @@ mod tests {
         assert_eq!(summary["childCount"], 3);
         assert_eq!(summary["cloneCount"], 1);
         assert_eq!(summary["archived"], false);
+        assert_eq!(summary["color"], "#ff8800");
     }
 
     #[test]

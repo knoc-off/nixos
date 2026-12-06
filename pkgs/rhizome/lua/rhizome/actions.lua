@@ -25,7 +25,7 @@ local function note_id()
   return tracked.note_id
 end
 
----@type table<string, { desc: string, takes_args?: boolean, run: fun(args: string, mods: table), complete?: fun(lead: string): string[] }>
+---@type table<string, { desc: string, takes_args?: boolean, run: fun(args: string, mods: table, range?: integer[]), complete?: fun(lead: string): string[] }>
 M.actions = {
   pick = {
     desc = "Pick a note",
@@ -41,25 +41,25 @@ M.actions = {
     end,
   },
   browse = {
-    desc = "Browse notes by hierarchy (or '.'/'..'/a noteId to start elsewhere)",
+    desc = "Browse the tree from this note (levels out: '.' 0, '..' 1, or a number; '/' root, or a noteId)",
     takes_args = true,
     run = function(args, mods)
       args = vim.trim(args or "")
-      if args == "" then
-        rhizome.browse({}, mods)
-      elseif args == "." or args == ".." then
+      local here = rhizome._buffer(vim.api.nvim_get_current_buf())
+      local out = ({ [""] = rhizome._opts().browse_out, ["."] = 0, [".."] = 1 })[args] or tonumber(args:match("^%d+$"))
+      if args == "/" or (args == "" and not here) then
+        rhizome.browse({ mods = mods })
+      elseif out then
         local id = note_id()
-        if not id then
-          return
-        end
-        if args == "." then
-          rhizome.browse_at(id, mods)
-        else
-          rhizome.browse_up(id, mods)
+        if id then
+          rhizome.browse({ start = id, out = out, mods = mods })
         end
       else
-        rhizome.browse_at(args, mods)
+        rhizome.browse({ start = args, out = 0, mods = mods })
       end
+    end,
+    complete = function()
+      return { "/", ".", "..", "2" }
     end,
   },
   open = {
@@ -132,10 +132,10 @@ M.actions = {
     end,
   },
   new = {
-    desc = "Create a note under today's inbox",
+    desc = "Create a note and pick where it goes",
     takes_args = true,
     run = function(args, mods)
-      rhizome.create_note(args, nil, mods)
+      rhizome.new_note(args, mods)
     end,
   },
   child = {
@@ -204,10 +204,40 @@ M.actions = {
     end,
   },
   link = {
-    desc = "Search and insert a link at the cursor",
+    desc = "Search and insert a link at the cursor (on a selection: link it)",
     takes_args = true,
-    run = function(args)
-      rhizome.insert_link(args)
+    run = function(args, _, range)
+      if range then
+        rhizome.link_selection(range)
+      else
+        rhizome.insert_link(args)
+      end
+    end,
+  },
+  undo = {
+    desc = "Undo the last change to the tree (create, extract, move, rename, ...) this session",
+    run = function()
+      rhizome.undo()
+    end,
+  },
+  extract = {
+    desc = "Make the selection a note and link it in its place",
+    run = function(_, _, range)
+      if range then
+        rhizome.extract(range)
+      else
+        vim.notify("rhizome: select text first, then :'<,'>R extract", vim.log.levels.ERROR)
+      end
+    end,
+  },
+  split = {
+    desc = "Make each heading's section in the selection a note, linked in its place",
+    run = function(_, _, range)
+      if range then
+        rhizome.split(range)
+      else
+        vim.notify("rhizome: select the sections first, then :'<,'>R split", vim.log.levels.ERROR)
+      end
     end,
   },
   notes = {
@@ -241,7 +271,8 @@ M.actions = {
 
 --- Dispatch `:Rhizome <name> <rest>`. `mods` carries the command modifiers
 --- (`:vertical`, `:tab`, ...) so verbs that open a buffer can honor them.
-function M.dispatch(fargs, mods)
+--- `range`: `{ line1, line2 }` when the command was given one (`:'<,'>R`).
+function M.dispatch(fargs, mods, range)
   local name = fargs[1]
   if not name or name == "" then
     M.actions.pick.run("", mods)
@@ -258,7 +289,7 @@ function M.dispatch(fargs, mods)
     return
   end
   local rest = table.concat(fargs, " ", 2, #fargs)
-  action.run(rest, mods)
+  action.run(rest, mods, range)
 end
 
 --- Completion for `:Rhizome <Tab>`.

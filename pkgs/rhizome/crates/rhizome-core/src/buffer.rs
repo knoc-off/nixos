@@ -458,6 +458,18 @@ mod tests {
         assert!(buffer.contains(r#"<figure class="image">"#));
     }
 
+    /// A new note's content (extracted from another note's buffer) has no
+    /// original blocks: prose is converted, a fence is kept verbatim.
+    #[test]
+    fn a_buffer_with_no_original_converts_whole() {
+        let text = "## Idea\n\nsome *text*\n\n```=html b4-40d26865\n<p style=\"margin-left:40px;\">x</p>\n```";
+        let html = parse(text, &Segments::default());
+        assert_eq!(
+            html,
+            "<h2>Idea</h2>\n<p>some <em>text</em></p>\n<p style=\"margin-left:40px;\">x</p>"
+        );
+    }
+
     #[test]
     fn resolve_spans_covers_the_exact_edited_text() {
         let html = "<p>one</p>\n<p>two</p>";

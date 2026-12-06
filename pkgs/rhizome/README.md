@@ -228,14 +228,17 @@ lua require("rhizome").setup({ url = "https://trilium.example", token_cmd = { "p
 :Rhizome                " pick a note
 :Rhizome open <noteId>  " open one directly
 :Rhizome search <query>
-:Rhizome browse         " walk the tree: type, <Right> in, <Left> out, ? for keys
-:Rhizome browse .       " ...starting at the current note's own children
+:Rhizome browse         " walk the tree inside this note: type, <Right> in, <Left> out, ? for keys
+:Rhizome browse ..      " ...among its siblings (2, 3, ...: that many levels out)
+:Rhizome browse /       " ...from root
+:Rhizome new <title>    " create a note, picking where it goes
 :Rhizome move           " move the current note to a different parent
 ```
 
-`g?` in a note lists what can be typed there and every `:Rhizome` verb; `?` in
-the browser lists its keys. A note's window shows where the note lives
-(`Waystone > People > John Doe`) in its winbar.
+`:R` is the same command, shorter (`:r` is Vim's `:read`). `g?` in a note
+lists what can be typed there and every verb; `?` in the browser lists its
+keys. A note's window shows where the note lives (`Waystone > People > John
+Doe`) in its winbar.
 
 `:w` writes back. On a `blobId` mismatch you are asked before anything is
 overwritten. `:checkhealth rhizome` diagnoses configuration and connectivity.
@@ -246,42 +249,53 @@ extra plugin code.
 
 `:Rhizome pick`/`:Rhizome search` are flat, fuzzy-matched over every note's
 title and path -- fastest when you roughly know what you're looking for.
-`:Rhizome browse` is the complement: Trilium's own tree, in one picker that
-stays open while you move through it (it needs `mini.pick`; the other
-pickers fall back to `vim.ui.select`). Typing filters the level you are in.
+`:Rhizome browse` is the complement: Trilium's own tree in three columns --
+the level above, the level you are in, and a preview of the highlighted
+note (its labels and relations, its text -- cut short when notes inside it
+follow -- then those notes) -- with a
+prompt on top. It opens on the current note, the cursor on it (at root
+outside a note). Typing filters the level you are in.
 
 | Key | Does |
 | --- | --- |
+| `<Down>`/`<Up>` | move (also `<C-j>`/`<C-k>`, `<C-n>`/`<C-p>`) |
 | `<Right>` | go into the highlighted note |
 | `<Left>` | back out one level, onto the note you just left |
 | `<CR>` | open the highlighted note |
-| `?` | list every key |
+| `<Esc>` | close |
+| `?` | list every key (on an empty prompt) |
+
+Notes with notes inside are drawn like directories, with their count; a
+note's `#color` label colours it, here and in links, as it does in Trilium.
 
 The last row of every level creates a note there from whatever you have
 typed, so creating is the same motion as navigating: go to where the note
 belongs, type its title, `<CR>`. `<Right>` on that row queues the title as a
 level instead, so a whole path can be typed before any of it exists --
 `Clients<Right>Acme<CR>` makes Clients and Acme under it, and nothing is
-created until that last `<CR>`. The footer shows where you are, queued
+created until that last `<CR>`. The title bar shows where you are, queued
 levels marked `+`.
 
+The same browser places notes. `:Rhizome new <title>`, and "+ Create '...'..."
+in the `[[` menu, open it on the note you are editing: `<CR>` on a note puts
+the new one under it, `<CR>` on the "create here" row above a level puts it
+in that level. Closing it creates nothing, and from `[[` puts back what you
+had typed.
+
 A note cloned into more than one place is shown under every parent that has
-it, marked `(clone)` rather than picked arbitrarily -- Trilium's tree is a
+it, marked `clone` rather than picked arbitrarily -- Trilium's tree is a
 DAG, not a strict hierarchy, and the browser does not pretend otherwise. The
 trail is kept client-side rather than asking the server for "the parent",
-since that question has no single answer for a clone. `:Rhizome browse .`
-starts in the current note's own children instead of root; `:Rhizome browse
-..` starts at its siblings; `:Rhizome browse <noteId>` starts anywhere.
-`#archived` notes are hidden by default, matching Trilium's own tree; the
-footer counts them and `<M-a>` shows them.
+since that question has no single answer for a clone. `:Rhizome browse
+<noteId>` starts inside any note. `#archived` notes are hidden by default,
+matching Trilium's own tree; the footer counts them and `<M-a>` shows them.
 
 Every mutation -- `:Rhizome move`, `clone`, `unlink`, `delete`, `archive`,
 `unarchive` -- acts on the current buffer's note, and each also has a key in
 the browser that acts on the highlighted note and returns to the same level:
 `<C-r>` rename, `<C-o>` move, `<C-y>` clone, `<C-x>` unlink from this parent,
-`<C-a>` archive or unarchive, `<C-d>` delete. `move`/`clone` reuse `browse`
-itself to pick a destination -- its first row is "move here", and `<CR>` on
-any other row picks that note. `move`/`unlink` ask which parent to act
+`<C-a>` archive or unarchive, `<C-d>` delete. `move`/`clone` place the note
+the same way new notes are placed, starting next to it. `move`/`unlink` ask which parent to act
 relative to only when the note is a clone with more than one; a single
 parent is used without asking. `delete` removes a note everywhere (every
 clone at once). `:Rhizome delete` does not prompt; `<C-d>` in the browser
@@ -291,6 +305,38 @@ Trilium's own trash/undelete will, until erase runs). `unlink` refuses
 instead of prompting when it would remove a note's last placement, since
 ETAPI would otherwise delete the note outright; use `delete` when that is
 actually what you want.
+
+### From a selection
+
+Select text, then `:'<,'>R <verb>` (`:` in visual mode fills in `'<,'>`):
+
+- `extract` makes the selection a note and puts a link to it in its place.
+  Text on one line -- a word, or a whole line without its `#`/`-`/`1.` --
+  becomes the new note's title. Several lines become its text, titled by the
+  first line if it is a heading (which then leaves the text), else by what
+  you type. The placer opens inside this note: `<CR>` puts it under this
+  one, and its children are listed below to put it under one of them.
+- `split` makes each section under the selection's top-level headings a note
+  (the heading its title), all placed under the one note you pick, each
+  replaced by a link. Text before the first heading stays.
+- `link` searches for the selected text and replaces it with a link to the
+  note you pick.
+
+Several lines are always taken as whole lines. A selection that starts or
+ends inside a fence is refused, and if the selected text changed while you
+were picking, the note is still made but the text is left alone.
+A link alone on a line is what `collapse` inlines, so collapsing a note
+shows extracted sections back in place.
+
+### Undo
+
+`u` only undoes buffer text; a note created, moved or renamed is already
+changed in Trilium. `:Rhizome undo` reverses the last such change made this
+session, then the one before, and so on: it deletes notes created (by
+`extract`/`split` putting the selected text back too, if the links are still
+where they were put), moves a note back, unclones, reclones, renames back,
+unarchives. A delete is not undone from here: restore it from Trilium's
+Recent changes.
 
 ### Collapsing
 
@@ -463,18 +509,27 @@ other sources while a link is being typed (`typing_link`), since those match
 only the last word and would outrank the note. `:Rhizome notes` is the same
 search in a picker.
 
+blink's matcher decides which items are shown; the order is the server's
+(`blink_sort`, also wired by the nixvim module, sorts by the `sortText` the
+server sends). Best first: a title the query names outright, a title it
+starts, a match that reaches the title, then a match only in the path --
+and within each of those an ordinary note before one of Trilium's journal
+notes. So `[[july` gives a note about July, then every July with its year
+beside it (newest first), then notes merely filed under a July.
+
 The same menu does three more things:
 
 - **Days.** A phrase that reads as a date -- `[[tomorrow`, `[[next friday`,
-  `[[nov 20`, `[[3 days from now`, `[[in 2 weeks` -- offers that day's note.
-  Trilium's own day notes are left out of the search itself, so they do not
-  crowd it; notes filed under a day are ordinary notes and still found. So
-  are its year, quarter, month and week notes -- `[[july` lists every July,
-  each with its year beside it.
-- **Creating.** The last item, "+ Create '...' under this note", makes a
-  child of the note being edited with the typed text as its title and links
-  it. It is not offered when a note with exactly that title matched. A
-  `[[New Idea]]` typed by hand gets the same thing as a code action.
+  `[[nov 20`, `[[3 days from now`, `[[in 2 weeks` -- offers that day's note,
+  first in the menu. Trilium's own day notes are left out of the search
+  itself, so they do not crowd it; notes filed under a day are ordinary
+  notes and still found, and so are its year, quarter, month and week notes.
+- **Creating.** The last two items make a note with the typed text as its
+  title and link it: "+ Create '...'..." asks where it goes (see the browser
+  above), "+ Create '...' under this note" puts it under the note being
+  edited without asking. Neither is offered when a note with exactly that
+  title matched. A `[[New Idea]]` typed by hand gets a code action that
+  creates it under this note.
 - **Mentions.** `@name` opens the same menu, so a person or a tag note can be
   mentioned inline and found again through backlinks; a bare `@` lists
   today, yesterday and tomorrow.

@@ -8,6 +8,9 @@
 // style "==UserScript==" metadata block. Unlike script-exec's JSON header,
 // this format is the one userscript authors (and any model trained on
 // Greasemonkey/Tampermonkey scripts) already know.
+// The same files are also served to Violentmonkey on the phone
+// (services.static-web-server in systems/framework13), so what a tag means
+// here must stay what it means there.
 export function parseUserscript(source) {
   const m = source.match(/==UserScript==([\s\S]*?)==\/UserScript==/);
   const header = m ? m[1] : "";
