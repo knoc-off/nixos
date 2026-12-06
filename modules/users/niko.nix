@@ -219,9 +219,8 @@
             };
 
             home.packages = with pkgs; [
-              (qemu.overrideAttrs (old: {
-                configureFlags = old.configureFlags ++ [ "--enable-gtk-clipboard" ];
-              }))
+              # QEMU 11 removed --enable-gtk-clipboard; the stock build is cached.
+              qemu
 
               upkgs.gh
 
