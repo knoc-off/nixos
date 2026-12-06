@@ -34,6 +34,10 @@
     token.expiresAt = 1821299396000;
   };
 
+  # LiteLLM >= 1.108 refuses to start with no master_key. Keyless is the
+  # intended design here (see the header), so opt back in explicitly.
+  services.litellm.settings.general_settings.dangerously_permit_weak_or_unset_master_key = true;
+
   services.caddy.virtualHosts."optiplex.tail.niko.ink" = {
     useACMEHost = "optiplex.tail.niko.ink";
     extraConfig = ''
