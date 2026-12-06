@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Injects an SSH host key into a NixOS disk image so sops-nix can decrypt
-# secrets on first boot. Works with SD images, raw disk images, etc.
+# Injects an SSH host key into a NixOS disk image, plus the host's age key so
+# sops-nix can decrypt secrets on first boot. Works with SD images, raw disk
+# images, etc.
+#
+# The age key is taken from a file named key.txt next to the SSH key, which is
+# where setup-host-key.sh puts it. It ends up at /var/lib/sops-nix/key.txt.
 #
 # Usage:
 #   sudo ./scripts/inject-host-key.sh <disk-image> <ssh-host-private-key> [partition]
@@ -113,6 +117,16 @@ if command -v ssh-keygen &>/dev/null; then
   ssh-keygen -y -f "$KEY" > "$MOUNT_DIR/etc/ssh/ssh_host_ed25519_key.pub"
   chmod 644 "$MOUNT_DIR/etc/ssh/ssh_host_ed25519_key.pub"
   echo "Public key also injected."
+fi
+
+AGE_KEY="$(dirname "$KEY")/key.txt"
+if [[ -f "$AGE_KEY" ]]; then
+  echo "Injecting age key..."
+  install -d -m 700 "$MOUNT_DIR/var/lib/sops-nix"
+  install -m 600 "$AGE_KEY" "$MOUNT_DIR/var/lib/sops-nix/key.txt"
+else
+  echo "WARNING: no $AGE_KEY, so no age key was injected."
+  echo "         sops-nix will not be able to decrypt secrets on this image."
 fi
 
 echo "Unmounting..."

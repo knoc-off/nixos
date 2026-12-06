@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Generates an SSH host key for a NixOS system and converts it to an age key
-# for use with sops-nix. Guides the user through updating .sops.yaml, then
-# runs sops updatekeys to re-encrypt secrets for the new key.
+# Generates an SSH host key and a post-quantum age key (for sops-nix) for a
+# NixOS system. Guides the user through updating .sops.yaml, then runs sops
+# updatekeys to re-encrypt secrets for the new key.
 #
 # Usage:
 #   ./scripts/setup-host-key.sh <hostname>
@@ -9,8 +9,8 @@
 # Example:
 #   ./scripts/setup-host-key.sh rpi-3a-plus
 #
-# The SSH host key is saved to a temp directory. It will be lost on reboot,
-# so use it (e.g., inject into an image) before then.
+# Both keys are saved to a temp directory. They will be lost on reboot,
+# so use them (e.g., inject into an image) before then.
 
 set -euo pipefail
 
@@ -34,28 +34,29 @@ fi
 # Create temp directory for the key
 KEY_DIR=$(mktemp -d)
 KEY_PATH="${KEY_DIR}/ssh_host_ed25519_key"
+# inject-host-key.sh looks for this name next to the SSH key.
+AGE_PATH="${KEY_DIR}/key.txt"
 
-echo "=== Generating SSH host key for '${HOSTNAME}' ==="
+echo "=== Generating keys for '${HOSTNAME}' ==="
 echo ""
 
 # Generate the SSH host key
 ssh-keygen -t ed25519 -f "$KEY_PATH" -N "" -C "${HOSTNAME} host key" -q
 echo "SSH key pair generated."
 
-# Convert to age public key
-if command -v ssh-to-age &>/dev/null; then
-  AGE_KEY=$(ssh-to-age < "${KEY_PATH}.pub")
-elif command -v nix &>/dev/null; then
-  AGE_KEY=$(nix shell nixpkgs#ssh-to-age --command ssh-to-age < "${KEY_PATH}.pub")
-else
-  echo "Error: Neither ssh-to-age nor nix found. Install one of them."
+# Generate the age key. -pq (age >= 1.3): .sops.yaml only takes post-quantum
+# recipients, and a key derived from the SSH key would be a classic one.
+if ! nix shell nixpkgs#age --command age-keygen -pq -o "$AGE_PATH" 2>/dev/null; then
+  echo "Error: age-keygen -pq failed (needs nix, and age >= 1.3 in nixpkgs)."
   rm -rf "$KEY_DIR"
   exit 1
 fi
+AGE_KEY=$(nix shell nixpkgs#age --command age-keygen -y "$AGE_PATH")
 
 echo ""
 echo "================================================"
 echo "  Age public key:   ${AGE_KEY}"
+echo "  Age private key:  ${AGE_PATH}"
 echo "  SSH private key:  ${KEY_PATH}"
 echo "  SSH public key:   ${KEY_PATH}.pub"
 echo "================================================"
@@ -69,7 +70,8 @@ echo "  2. Under 'creation_rules:', ensure a rule exists:"
 echo "       - path_regex: systems/${HOSTNAME}/secrets\.yaml\$"
 echo "         key_groups:"
 echo "           - age:"
-echo "               - *framework13h"
+echo "               - *admin"
+echo "               - *recovery"
 echo "               - *${HOSTNAME}"
 echo ""
 read -rp "Press Enter when ${SOPS_YAML} is updated (or Ctrl+C to abort)... "
@@ -80,7 +82,7 @@ if ! grep -q "$AGE_KEY" "$SOPS_YAML"; then
   echo "Warning: The age key was not found in ${SOPS_YAML}."
   read -rp "Continue anyway? (y/N) " confirm
   if [[ "$confirm" != [yY] ]]; then
-    echo "Aborted. Key is still at: ${KEY_PATH}"
+    echo "Aborted. Keys are still in: ${KEY_DIR}"
     exit 1
   fi
 fi
@@ -92,7 +94,7 @@ if sops updatekeys -y "$SECRETS_FILE"; then
   echo "Secrets re-encrypted successfully."
 else
   echo "Error: sops updatekeys failed."
-  echo "Key is still at: ${KEY_PATH}"
+  echo "Keys are still in: ${KEY_DIR}"
   exit 1
 fi
 
@@ -100,9 +102,10 @@ echo ""
 echo "=== Done ==="
 echo ""
 echo "SSH private key: ${KEY_PATH}"
+echo "Age private key: ${AGE_PATH}"
 echo ""
-echo "WARNING: The key is in a temp dir and will be lost on reboot!"
-echo "         Use it now (inject into image, copy somewhere safe, etc.)"
+echo "WARNING: The keys are in a temp dir and will be lost on reboot!"
+echo "         Use them now (inject into image, copy somewhere safe, etc.)"
 echo ""
 echo "Next steps:"
 echo "  1. Build the image:    nix build .#images.${HOSTNAME}-sdImage"

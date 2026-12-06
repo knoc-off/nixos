@@ -3,7 +3,6 @@
     {
       config,
       lib,
-      pkgs,
       ...
     }:
     {
@@ -21,7 +20,8 @@
         };
 
         sessionVariables = {
-          SOPS_AGE_KEY_CMD = "sudo ${pkgs.ssh-to-age}/bin/ssh-to-age -private-key -i /etc/ssh/ssh_host_ed25519_key";
+          # Lets `sops` edit what this host can read, using the host's own key.
+          SOPS_AGE_KEY_CMD = "sudo cat /var/lib/sops-nix/key.txt";
 
           XDG_CURRENT_DESKTOP = "Hyprland";
           XDG_SESSION_DESKTOP = "Hyprland";
