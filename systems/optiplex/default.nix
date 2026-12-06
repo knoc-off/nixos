@@ -2,6 +2,7 @@
   inputs,
   config,
   hostname,
+  lib,
   pkgs,
   self,
   ...
@@ -485,6 +486,40 @@ in
     self.nixosModules.users.tv
     self.nixosModules.nix
 
+    # knoff is the comfortable remote login: shell, editor and cj, no desktop.
+    self.nixosModules.users.knoff-base
+    self.nixosModules.fish
+    self.nixosModules.sshd
+    {
+      users.users.knoff = {
+        isNormalUser = true;
+        shell = pkgs.fish;
+        # Reads the journal. No wheel and no sudo: administer the box as root
+        # over ssh.
+        extraGroups = [ "systemd-journal" ];
+        openssh.authorizedKeys.keys = [
+          self.lib.ssh.user.framework13
+          self.lib.ssh.user.thinkpad-work
+        ];
+      };
+
+      # fish.nix points EDITOR and VISUAL at vi, which only knoff's profile has
+      # on this host: root and tv keep nano, knoff gets nvim for both.
+      environment.variables = {
+        EDITOR = lib.mkForce "nano";
+        VISUAL = lib.mkForce "nano";
+      };
+      home-manager.users.knoff.home.sessionVariables.VISUAL = "nvim";
+
+      # The proxy this host already serves (services/ai.nix), by the same URL
+      # desktop uses, so cj needs no login of its own here.
+      home-manager.users.knoff.programs.cj.proxyUrl = "https://optiplex.tail.niko.ink/ai-raw/v1";
+
+      # cj reads the key from /run/secrets/jev/api-key. Owner rather than the
+      # `users` group jegrep.nix opens it to: tv is in that group.
+      sops.secrets."jev/api-key".owner = "knoff";
+    }
+
     {
       # Mount plugged-in drives at /media/<label> instead of
       # /run/media/tv/<label>: that parent is ACL'd to tv only, so the
@@ -712,8 +747,6 @@ in
   # in the initrd (loadInInitrd defaults true).
   # HDMI-CEC is not achievable on this box -- neither Intel GPU exposes a CEC
   # adapter, so libcec needs a USB-CEC dongle (e.g. Pulse-Eight).
-
-  services.openssh.enable = true;
 
   time.timeZone = "Europe/Berlin";
 

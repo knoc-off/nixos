@@ -59,6 +59,14 @@
           {
             imports = [
               self.homeModules.ghostty
+              {
+                # Over ssh: install xterm-ghostty on hosts that lack it, fall
+                # back to xterm-256color where that fails, and forward
+                # COLORTERM and TERM_PROGRAM. Set here and not in ghostty.nix
+                # so the work laptop does not start writing ~/.terminfo on
+                # work servers.
+                programs.ghostty.settings.shell-integration-features = "ssh-env,ssh-terminfo";
+              }
 
               self.homeModules.mpv
 

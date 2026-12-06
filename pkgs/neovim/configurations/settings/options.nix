@@ -11,6 +11,25 @@
     providers.wl-copy.enable = pkgs.stdenv.hostPlatform.isLinux;
   };
 
+  # Over ssh there is no Wayland to hand yanks to, and Neovim only falls back to
+  # OSC 52 by itself when 'clipboard' is empty. Copies go to the local clipboard
+  # through the terminal. Pastes return the last yank instead of an OSC 52 read,
+  # which the terminal answers with a permission prompt every time; paste the
+  # local clipboard with the terminal's own paste key.
+  extraConfigLuaPre = ''
+    if vim.env.SSH_TTY then
+      local osc52 = require("vim.ui.clipboard.osc52")
+      local function paste()
+        return { vim.fn.split(vim.fn.getreg(""), "\n"), vim.fn.getregtype("") }
+      end
+      vim.g.clipboard = {
+        name = "osc52-copy",
+        copy = { ["+"] = osc52.copy("+"), ["*"] = osc52.copy("*") },
+        paste = { ["+"] = paste, ["*"] = paste },
+      }
+    end
+  '';
+
   opts = {
     updatetime = 100;
 
