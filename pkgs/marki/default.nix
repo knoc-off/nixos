@@ -46,6 +46,11 @@ let
       pkgs.makeWrapper
     ];
 
+    # Since nixpkgs 26.11 the cargo setup hook exports
+    # LIBSQLITE3_SYS_USE_PKG_CONFIG=1, which overrides rusqlite's `bundled`
+    # feature and links the system library.
+    buildInputs = [ pkgs.sqlite ];
+
     MARKI_FONT = labelFont;
 
     postInstall = ''
