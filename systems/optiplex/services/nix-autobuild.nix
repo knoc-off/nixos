@@ -81,6 +81,8 @@ let
       pkgs.nix-eval-jobs
       pkgs.curl
       pkgs.coreutils
+      pkgs.gnugrep
+      pkgs.gnused
       pkgs.jq
     ];
     text = ''
@@ -217,12 +219,15 @@ let
       # What actually broke, for the notification. The result JSON only says
       # "build exited with 1" for a toplevel, so build roots come from the log
       # (the derivations whose own builder failed, not "N dependencies
-      # failed"); eval errors keep their last line, which is the message.
+      # failed"); eval errors keep their last "error:" block (the trace above
+      # it is noise), flattened to one line and capped.
       failure_causes() {
         local arch
         for arch in $failed_arches; do
           jq -r '.results[] | select(.success == false and .type == "EVAL")
-            | "eval \(.attr): \(.error | split("\n") | map(select(test("\\S"))) | last | sub("^\\s+"; ""))"' \
+            | (.error | split("\n") | map(select(test("\\S")) | sub("^\\s+"; ""))) as $l
+            | ($l | map(test("^error:")) | rindex(true) // 0) as $i
+            | "eval \(.attr): \($l[$i:] | join(" ") | gsub("/nix/store/[a-z0-9]{32}-source/"; "") | .[0:400])"' \
             "$run_dir/$arch.json" || true
           { grep -A1 "^error: Cannot build" "$run_dir/$arch.log" \
             | grep -B1 "Reason: builder failed" \

@@ -205,9 +205,9 @@
           default = false;
           description = ''
             Enable hibernation support. Sets boot.resumeDevice to the LUKS volume.
-            Requires swap to be enabled (swapSize != null) and systemd initrd
-            (boot.initrd.systemd.enable = true) for automatic resume_offset detection
-            via EFI variables (systemd 255+).
+            Requires swap to be enabled (swapSize != null); the systemd initrd
+            (the only one since NixOS 26.11) detects resume_offset via EFI
+            variables (systemd 255+).
           '';
         };
 
@@ -245,10 +245,6 @@
           {
             assertion = cfg.tpm2Unlock -> cfg.encryption;
             message = "disks.btrfsLuks: tpm2Unlock requires an encrypted layout. Set encryption = true or disable tpm2Unlock.";
-          }
-          {
-            assertion = cfg.tpm2Unlock -> config.boot.initrd.systemd.enable;
-            message = "disks.btrfsLuks: tpm2Unlock needs systemd stage 1 -- crypttabExtraOpts is ignored by the scripted initrd. Set boot.initrd.systemd.enable = true (boot.custom.initrdSystemd does this).";
           }
         ];
 

@@ -64,12 +64,6 @@
           '';
         };
 
-        initrdSystemd = mkOption {
-          type = types.bool;
-          default = true;
-          description = "Use systemd-based initrd. Required for automatic hibernation resume via EFI variables (systemd 255+).";
-        };
-
         initrdSystemdDbus = mkOption {
           type = types.bool;
           default = true;
@@ -90,7 +84,8 @@
         ];
 
         boot = {
-          initrd.systemd.enable = cfg.initrdSystemd;
+          # No initrd.systemd.enable: NixOS 26.11 removed the scripted initrd,
+          # so systemd stage 1 is the only one.
           initrd.systemd.dbus.enable = cfg.initrdSystemdDbus;
 
           loader = {

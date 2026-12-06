@@ -68,7 +68,7 @@
     options = "--delete-older-than 14d";
   };
   nix.optimise.automatic = true;
-  services.journald.extraConfig = "SystemMaxUse=200M";
+  services.journald.settings.Journal.SystemMaxUse = "200M";
 
   boot = {
     # Use the mainline aarch64 kernel: it is prebuilt on cache.nixos.org, whereas
