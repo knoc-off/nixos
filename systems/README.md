@@ -255,8 +255,7 @@ disks.btrfsLuks.tpm2Unlock = true;
 ```
 
 This adds `tpm2-device=auto` to crypttab and loads `tpm_crb`/`tpm_tis` in the
-initrd. It needs systemd stage 1, which `boot.custom.initrdSystemd` enables by
-default.
+initrd. It needs systemd stage 1, which is the only initrd since NixOS 26.11.
 
 `nixos-rebuild boot`, reboot, and confirm the TPM did the unlock:
 
