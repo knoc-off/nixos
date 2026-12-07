@@ -109,7 +109,7 @@ writeShellApplication {
               dispatch 'hl.dsp.focus({ window = "class:(?i)spotify" })'
             else
               # Started as a unit so it lands in its own cgroup with a stable
-              # name, the same one the session autostart uses.
+              # name.
               systemctl --user start spotify.service
             fi
             ;;

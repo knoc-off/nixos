@@ -17,12 +17,19 @@ let
   user = "tv";
   systemctl = "${config.systemd.package}/bin/systemctl";
 
+  tvProjector = pkgs.writers.writePython3Bin "tv-projector" {
+    libraries = [ pkgs.python3Packages.androidtvremote2 ];
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ./projector.py);
+
   tvStack = pkgs.writeShellApplication {
     name = "tv-stack";
     runtimeInputs = [
       config.systemd.package
       pkgs.coreutils
       pkgs.gnugrep
+      pkgs.procps
+      tvProjector
     ];
     text = ''
       connected() {
@@ -34,6 +41,17 @@ let
       }
 
       off() {
+        # The external mpv tells jellyfin-desktop where it stopped only when
+        # it quits (jellyfin-desktop.patch), so it has to go before the
+        # session does or the resume point is lost.
+        if pkill -u ${user} mpv; then
+          for _ in $(seq 25); do
+            pgrep -u ${user} mpv >/dev/null || break
+            sleep 0.2
+          done
+          # shortcut: fixed wait for jellyfin-desktop to report the stop to the server, poll its /Sessions if a resume point still gets lost
+          sleep 2
+        fi
         systemctl stop greetd.service
         # Whatever outlived the session (a tty login, an ssh shell).
         loginctl terminate-user ${user} 2>/dev/null || true
@@ -42,12 +60,20 @@ let
         for blank in /sys/class/graphics/fb*/blank; do
           echo 4 >"$blank" 2>/dev/null || true
         done
+        tv-projector off || true
       }
 
       case "''${1:-}" in
         off) off ;;
         toggle)
-          if systemctl -q is-active greetd.service; then off; else on; fi
+          # Only the key wakes the projector: a hotplug event must not.
+          if systemctl -q is-active greetd.service; then
+            off
+          else
+            # Session first: the wake can take a few seconds of retries.
+            on
+            tv-projector on || true
+          fi
           ;;
         hotplug)
           if connected; then
@@ -72,8 +98,7 @@ in
   # deploy, twice over: the greetd module's wantedBy, and upstream's
   # Wants=display-manager.service, which the module aliases to greetd. With
   # no display attached it then burned ~20 W (spotify and Hyprland spinning)
-  # until hypridle fired.
-  # TODO: check for a display at boot too, once the CEC adapter is wired.
+  # until hypridle fired. tv-projector starts it when the projector is on.
   #
   # One oneshot per trigger. Starting a oneshot that is still running is a
   # no-op, which is what debounces a double key press or a burst of hotplug
@@ -82,6 +107,24 @@ in
     greetd = {
       wantedBy = lib.mkForce [ ];
       aliases = lib.mkForce [ ];
+    };
+
+    # Projector on (its remote, or the Ins key's wake) -> stack on, projector
+    # in standby -> stack off. The pairing lives in the state directory; after
+    # losing it, run `tv-projector pair` as root with the projector on.
+    tv-projector = {
+      description = "Follow the projector's power state";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
+      path = [ config.systemd.package ];
+      serviceConfig = {
+        ExecStart = "${lib.getExe tvProjector} watch";
+        StateDirectory = "tv-projector";
+        StateDirectoryMode = "0700";
+        Restart = "always";
+        RestartSec = 10;
+      };
     };
   }
   //
@@ -101,6 +144,9 @@ in
         toggle = "Toggle the TV stack";
         hotplug = "Follow the projector's hotplug state";
       };
+
+  # For `tv-projector pair`.
+  environment.systemPackages = [ tvProjector ];
 
   # The K400's Ins/"PC sleep" key (KEY_SLEEP). Handled by a root daemon rather
   # than a Hyprland bind so it also works when there is no session to bind in.

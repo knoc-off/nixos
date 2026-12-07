@@ -682,8 +682,6 @@ in
         bluez-alsa
         wireshark
 
-        libcec
-
         spotify
         sway-audio-idle-inhibit
       ];
@@ -752,8 +750,9 @@ in
 
   # No i915 kernelParams/kernelModules needed here: hardware.intelgpu puts i915
   # in the initrd (loadInInitrd defaults true).
-  # HDMI-CEC is not achievable on this box -- neither Intel GPU exposes a CEC
-  # adapter, so libcec needs a USB-CEC dongle (e.g. Pulse-Eight).
+  # No HDMI-CEC on this box: neither Intel GPU exposes a CEC adapter, and the
+  # Club3D CAC-1080 on DP-4 does not tunnel it (DPCD 0x3000 reads 0). The
+  # projector is driven over the LAN instead, see modules/users/tv/power.nix.
 
   time.timeZone = "Europe/Berlin";
 

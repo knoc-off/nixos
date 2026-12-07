@@ -139,9 +139,9 @@ local function restore()
 	orig = nil
 end
 
-mp.observe_property("video-params", "native", function(_, p)
+local function switch()
+	local p = mp.get_property_native("video-params")
 	if not p then
-		restore()
 		return
 	end
 	local m = monitor()
@@ -169,6 +169,23 @@ mp.observe_property("video-params", "native", function(_, p)
 	orig = base
 	apply(m, want)
 	mp.osd_message(string.format("%.2f fps -> %.2f Hz%s", fps or 0, want.rate, hdr and " HDR" or ""), 2)
+end
+
+-- An HLG broadcast reported SDR params first and HLG a moment later (likely
+-- flagged in an SEI rather than the stream header). Acting on both meant two
+-- modesets (50 Hz SDR, then 25 Hz HDR) and Hyprland's "not in 10-bit mode"
+-- warning in between.
+-- shortcut: fixed 0.5 s settle time, raise it if a file still switches twice
+local settle
+mp.observe_property("video-params", "native", function(_, p)
+	if settle then
+		settle:kill()
+	end
+	if not p then
+		restore()
+		return
+	end
+	settle = mp.add_timeout(0.5, switch)
 end)
 
 -- Answers "did mpv drop frames or is it the display" after the fact. The

@@ -134,23 +134,22 @@ do
 			hl.dispatch(hl.dsp.workspace.toggle_special(drop_ws))
 		end
 	end)
-
-	hl.on("hyprland.start", function()
-		hl.exec_cmd("ghostty --class=" .. drop_class, {
-			workspace = "special:" .. drop_ws .. " silent",
-		})
-	end)
 end
 
 -- App pinning. Only apps actually installed on this host; add more as needed.
--- Spotify is `silent` because it starts as a session unit at login -- without
--- it, the box would yank you to workspace 2 every time the stack comes up.
 -- window_rule uses RE2 FullMatch (whole-string, case-sensitive), and Spotify
 -- runs under XWayland with WM_CLASS "Spotify" (capital S) rather than a native
 -- app_id -- unlike everything else here, so it needs the explicit case-fold.
 hl.window_rule({ match = { class = "firefox" }, workspace = "1" })
-hl.window_rule({ match = { class = "(?i)spotify" }, workspace = "2 silent" })
+hl.window_rule({ match = { class = "(?i)spotify" }, workspace = "2" })
 hl.window_rule({ match = { class = "org.jellyfin.JellyfinDesktop" }, workspace = "3" })
+
+-- Jellyfin is the one thing the session opens by itself, so the stack comes up
+-- on it. Started by Hyprland rather than as a unit: the mpv it spawns needs
+-- HYPRLAND_INSTANCE_SIGNATURE for refresh-rate.lua's hyprctl calls.
+hl.on("hyprland.start", function()
+	hl.exec_cmd("jellyfin-desktop --tv --fullscreen")
+end)
 
 -- sway-audio-idle-inhibit already covers audible playback; this covers a paused
 -- or silent fullscreen video so the idle timeout doesn't end the session

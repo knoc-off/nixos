@@ -1,6 +1,8 @@
+diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
+index a748a54..ac64b69 100644
 --- a/src/render/Renderer.cpp
 +++ b/src/render/Renderer.cpp
-@@ -2355,7 +2355,10 @@
+@@ -2603,13 +2603,22 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
                  wantHDR                 = *PAUTOHDR && surfaceIsHDR;
                  if (FULLSCREEN_WINDOW && FULLSCREEN_WINDOW->m_ruleApplicator->noAutoHDR().valueOrDefault())
                      wantHDR = configuredHDR;
@@ -12,3 +14,16 @@
                      // DS HDR
                      bool needsHdrMetadataUpdate =
                          SURF->m_colorManagement->needsHdrMetadataUpdate() || pMonitor->m_previousFSWindow != FULLSCREEN_WINDOW || pMonitor->m_needsHDRupdate;
+                     if (SURF->m_colorManagement->needsHdrMetadataUpdate()) {
+                         LOG(Log::INFO, "[CM] Recreating HDR metadata for surface");
+-                        SURF->m_colorManagement->setHDRMetadata(createHDRMetadata(SURF->m_colorManagement->imageDescription(), pMonitor));
++                        // Patched (nixos tv): composited, the pixels leave in the monitor's transfer
++                        // function (PQ), not the surface's. An HLG surface has no infoframe EOTF
++                        // here and would flag the PQ output as SDR.
++                        auto desc = SURF->m_colorManagement->imageDescription();
++                        if (pMonitor->m_lastScanout.expired())
++                            desc.transferFunction = pMonitor->m_imageDescription->value().transferFunction;
++                        SURF->m_colorManagement->setHDRMetadata(createHDRMetadata(desc, pMonitor));
+                     }
+                     if (needsHdrMetadataUpdate) {
+                         LOG(Log::INFO, "[CM] Updating HDR metadata from surface");

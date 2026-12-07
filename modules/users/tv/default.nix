@@ -381,12 +381,6 @@
               kdePackages.gwenview
               kdePackages.plasma-workspace
               kdePackages.kservice
-              (writeShellScriptBin "tv-wakeup" ''
-                echo 'on 0' | ${libcec}/bin/cec-client -s -d 1
-              '')
-              (writeShellScriptBin "tv-shutdown" ''
-                echo 'standby 0' | ${libcec}/bin/cec-client -s -d 1
-              '')
 
               kdePackages.breeze
               kdePackages.breeze-gtk
@@ -428,8 +422,8 @@
             # the first of Jellyfin, mpv and Spotify on the bus.
             services.playerctld.enable = true;
 
-            # A unit rather than a hyprland exec-once so tv-remote has a stable
-            # name to start it by.
+            # A unit so tv-remote has a stable name to start it by. Not wanted
+            # by the session: only Jellyfin starts by itself (hyprland-tv).
             systemd.user.services.spotify = {
               Unit = {
                 Description = "Spotify";
@@ -444,7 +438,6 @@
                 Restart = "on-failure";
                 RestartSec = 5;
               };
-              Install.WantedBy = [ "graphical-session.target" ];
             };
 
             # Run-commands the phone can trigger. QJsonObject sorts by key, so
