@@ -49,7 +49,7 @@ pub const ADMONITIONS: &[(&str, &str)] = &[
 /// Anything outside it -- in particular an unrecognised block element sitting
 /// inside a paragraph -- makes the whole block opaque instead, which is the
 /// safe direction to fail in.
-const INLINE_VERBATIM: &[&str] = &[
+pub(crate) const INLINE_VERBATIM: &[&str] = &[
     "a", "abbr", "b", "bdi", "bdo", "big", "br", "cite", "code", "data", "del", "dfn", "em", "i",
     "img", "kbd", "mark", "q", "rp", "rt", "ruby", "s", "samp", "small", "span", "strike",
     "strong", "sub", "sup", "time", "tt", "u", "var", "wbr",

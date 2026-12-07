@@ -74,7 +74,7 @@
               {
                 programs.cj = {
                   enable = true;
-                  datadog = true;
+                  work = true;
                 };
               }
 

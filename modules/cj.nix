@@ -21,7 +21,7 @@
           description = "The cj package.";
         };
 
-        datadog = lib.mkEnableOption "the Datadog MCP server inside cj";
+        work = lib.mkEnableOption "the work profile inside cj";
 
         proxyUrl = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
@@ -36,7 +36,7 @@
       };
 
       config = lib.mkIf cfg.enable {
-        home.packages = [ (cfg.package.override { inherit (cfg) proxyUrl datadog; }) ];
+        home.packages = [ (cfg.package.override { inherit (cfg) proxyUrl work; }) ];
 
         # Throwaway cj session in a temp dir named after argv, so the same tag
         # (or no tag) lands in the same dir again.

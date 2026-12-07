@@ -7,7 +7,7 @@
 
 use pulldown_cmark::{Event, Options, Parser, html};
 
-use crate::convert::to_md::ADMONITIONS;
+use crate::convert::to_md::{ADMONITIONS, INLINE_VERBATIM};
 use crate::dom::{self, Element, Node};
 use std::collections::BTreeMap;
 
@@ -34,6 +34,9 @@ pub fn markdown_to_html_reporting(md: &str) -> (String, bool) {
     // trailing spaces the source never had.
     let parser = Parser::new_ext(md, options).map(|event| match event {
         Event::SoftBreak => Event::HardBreak,
+        // Only tags `to_md` itself carries verbatim are markup; anything else
+        // (`<share>`, `<!-- -->`) is prose the user typed and stays text.
+        Event::InlineHtml(h) if !is_verbatim_tag(&h) => Event::Text(h),
         other => other,
     });
     let mut raw = String::new();
@@ -54,6 +57,17 @@ pub fn markdown_to_html_reporting(md: &str) -> (String, bool) {
     // Markdown renderers end every block with a newline; CKEditor blocks carry
     // no trailing whitespace of their own.
     (dom::serialize(&nodes).trim_end().to_string(), degraded)
+}
+
+fn is_verbatim_tag(tag: &str) -> bool {
+    let name: String = tag
+        .trim_start_matches('<')
+        .trim_start_matches('/')
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    INLINE_VERBATIM.contains(&name.as_str())
 }
 
 /// The last line of defence against writing markup CKEditor's schema rejects.
@@ -654,5 +668,14 @@ mod tests {
     #[test]
     fn a_blank_line_still_separates_paragraphs_rather_than_becoming_a_br() {
         assert_eq!(markdown_to_html("a\n\nb"), "<p>a</p>\n<p>b</p>");
+    }
+
+    #[test]
+    fn an_unknown_inline_tag_is_text_not_markup() {
+        assert_eq!(
+            markdown_to_html("read <share> as SYSTEM"),
+            "<p>read &lt;share&gt; as SYSTEM</p>"
+        );
+        assert_eq!(markdown_to_html("a <kbd>K</kbd>"), "<p>a <kbd>K</kbd></p>");
     }
 }
