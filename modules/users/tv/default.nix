@@ -56,6 +56,15 @@
         patches = (old.patches or [ ]) ++ [ ./jellyfin-desktop.patch ];
         # The external player is whatever "mpv" the session resolves: the
         # home-manager one, so it gets mpv.conf and refresh-rate.lua.
+        # SDL's HIDAPI driver opened the Steam Controller's hidraw nodes, which
+        # hid-steam takes for a running Steam client: it dropped the gamepad
+        # and SDL switched the pad's built-in mouse/keyboard mode off. The pad
+        # is the TV remote, so Jellyfin must leave it alone (dongle, wired).
+        qtWrapperArgs = (old.qtWrapperArgs or [ ]) ++ [
+          "--set"
+          "SDL_GAMECONTROLLER_IGNORE_DEVICES"
+          "0x28de/0x1142,0x28de/0x1102"
+        ];
       });
 
       # Merged into the app's own settings file on activation: the app rewrites
@@ -327,6 +336,19 @@
                   "profile-restore" = "copy";
                   "target-colorspace-hint" = "yes";
                 };
+                # Hyprland 0.57 turns an HLG surface into PQ without HLG's
+                # system gamma (1.2), which lifts midtones by ~30% (reference
+                # white at 265 instead of 203 nits). libplacebo applies it, so
+                # mpv converts and hands over PQ itself.
+                hlg = {
+                  "profile-desc" = "HLG: convert to PQ in mpv";
+                  "profile-cond" = ''get("video-params/gamma") == "hlg"'';
+                  "profile-restore" = "copy";
+                  "target-colorspace-hint-mode" = "target";
+                  "target-trc" = "pq";
+                  "target-prim" = "bt.2020";
+                  "target-peak" = 1000;
+                };
                 "low-latency-stream" = {
                   "profile-desc" = "Profile for low-latency network streaming";
                   "network-timeout" = 2;
@@ -390,6 +412,7 @@
               noto-fonts-color-emoji
 
               qview # Image viewer (from tv-xdg-env.nix)
+              mgba
 
               # Jellyfin client for this box's own screen: plays through mpv,
               # so local files direct-play (4K/HDR/lossless audio) with no
