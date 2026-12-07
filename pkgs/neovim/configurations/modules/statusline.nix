@@ -1,7 +1,31 @@
 # Statusline via mini.statusline
 # Shows mode, file, git branch, diagnostics, LSP, cursor position, and a small
 # "AI:N" count of items staged in the prompt-reference review (only when N > 0).
-{ lib, ... }: {
+{ lib, pkgs, ... }: {
+  # Over ssh, g:ssh_rtt holds the round-trip time of the ssh connection, as the
+  # kernel tracks it for the TCP socket; the same reading the starship prompt
+  # shows (modules/starship.nix). Nothing is sent to measure it.
+  extraConfigLua = ''
+    local ssh_ip, ssh_port = (vim.env.SSH_CONNECTION or ""):match("^(%S+) (%d+)")
+    if ssh_ip then
+      local function poll()
+        vim.system(
+          { "${pkgs.iproute2}/bin/ss", "-tiH", "dst", ssh_ip, "dport", "=", ":" .. ssh_port },
+          { text = true },
+          vim.schedule_wrap(function(res)
+            local ms = res.stdout:match(" rtt:(%d+)")
+            local rtt = ms and (ms .. "ms") or nil
+            if rtt ~= vim.g.ssh_rtt then
+              vim.g.ssh_rtt = rtt
+              vim.cmd.redrawstatus()
+            end
+          end)
+        )
+      end
+      vim.uv.new_timer():start(0, 2000, vim.schedule_wrap(poll))
+    end
+  '';
+
   plugins.mini = {
     enable = true;
     modules.statusline = {
@@ -47,7 +71,7 @@
 
           return MiniStatusline.combine_groups({
             { hl = mode_hl,                 strings = { mode } },
-            { hl = 'MiniStatuslineDevinfo', strings = { git, diff, diagnostics, lsp, ai, scope, dbg } },
+            { hl = 'MiniStatuslineDevinfo', strings = { git, diff, diagnostics, lsp, ai, scope, dbg, vim.g.ssh_rtt or "" } },
             '%<',
             { hl = 'MiniStatuslineFilename', strings = { filename } },
             '%=',

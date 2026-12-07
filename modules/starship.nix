@@ -119,6 +119,17 @@
             end' "$gitdir/gh-stack"
       '';
 
+      # Round-trip time in ms of the ssh connection this shell runs over. The
+      # kernel tracks it for every TCP socket, so this sends nothing. Prints
+      # nothing outside ssh.
+      sshRtt = pkgs.writeShellScriptBin "ssh-rtt" ''
+        [ -n "$SSH_CONNECTION" ] || exit 0
+        # client_ip client_port server_ip server_port
+        set -- $SSH_CONNECTION
+        # The leading space keeps minrtt: and rcv_rtt: out.
+        ${pkgs.iproute2}/bin/ss -tiH dst "$1" dport = ":$2" | ${grepBin} -m1 -oP ' rtt:\K[0-9]+'
+      '';
+
       upstreamLink = pkgs.writeShellScriptBin "upstream-link" ''
         branch=$(${gitBin} rev-parse --abbrev-ref HEAD 2>/dev/null) || exit 0
         remote_url=$(${gitBin} remote get-url origin 2>/dev/null) || exit 0
@@ -233,7 +244,7 @@
         settings = {
           add_newline = false;
 
-          format = "((($python )(\${custom.rust} )$nix_shell )(\${custom.upstream_link} ${lib.optionalString cfg.enable "(\${custom.linear_ticket}-)"}\${custom.git_branch}\${custom.gh_stack} )\n)$directory( $cmd_duration)$line_break$character";
+          format = "((($python )(\${custom.rust} )$nix_shell )(\${custom.upstream_link} ${lib.optionalString cfg.enable "(\${custom.linear_ticket}-)"}\${custom.git_branch}\${custom.gh_stack} )\n)$directory( $cmd_duration)( $hostname)( \${custom.ssh_rtt})$line_break$character";
           command_timeout = 500;
 
           character = {
@@ -288,6 +299,20 @@
           };
 
           rust.disabled = true;
+
+          # Shown over ssh only (starship's default), next to the latency.
+          hostname.format = "[$hostname]($style)";
+
+          custom.ssh_rtt = {
+            # The script stands in for the shell, so starship runs it directly
+            # instead of through fish; `command` is an argument it ignores.
+            shell = [ "${sshRtt}/bin/ssh-rtt" ];
+            command = "rtt";
+            use_stdin = false;
+            when = true;
+            style = "dimmed";
+            format = "([\${output}ms]($style))";
+          };
 
           cmd_duration = {
             min_time = 500;
