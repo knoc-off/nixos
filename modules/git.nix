@@ -1,5 +1,8 @@
-{ ... }: {
+{ self, ... }: {
   home = { config, pkgs, ... }: {
+    # `git wt`: worktree add that reuses cargo target/ and direnv caches.
+    home.packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.git-wt ];
+
     home.shellAliases = {
       g = "git";
     };

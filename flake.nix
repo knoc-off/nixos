@@ -137,6 +137,7 @@
               lspmux-session
               jegrep
               browser-exec
+              git-wt
               ;
             inherit (libExtra) theme color-lib rustAnalyzerSettings;
           };
