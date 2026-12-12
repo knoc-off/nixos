@@ -30,7 +30,7 @@ in
           "services/ntfy/admin-hash" = { };
           "services/ntfy/normal-hash" = { };
           "services/ntfy/publisher-hash" = { };
-          "services/ntfy/publish-token".sopsFile = ../../modules/shared-secrets.yaml;
+          "services/ntfy/publish-token".sopsFile = self.lib.sharedSecrets;
         };
       };
     }

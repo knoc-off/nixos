@@ -52,7 +52,7 @@
       tvHud = pkgs.runCommand "tv-hud" { } ''
         cp -r ${./tv-hud} $out
         chmod -R u+w $out
-        substituteInPlace $out/ring.luau \
+        substituteInPlace $out/ring.luau $out/browser.luau \
           --replace-fail @tv_remote@ ${lib.getExe self.packages.${system}.tv-remote} \
           --replace-fail @hyprctl@ ${hyprctl}
         substituteInPlace $out/clock.luau \

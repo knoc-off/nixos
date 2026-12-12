@@ -132,11 +132,13 @@ in
         secrets = {
           "shell_environment/RHIZOME_TOKEN" = {
             owner = "knoff";
-            sopsFile = ../../modules/shared-secrets.yaml;
+            sopsFile = self.lib.sharedSecrets;
           };
+          # cjo's fireworks-ai provider (forwarded into the jail).
+          "shell_environment/FIREWORKS_API_KEY".owner = "knoff";
           "firefox/kagi-token" = {
             owner = "knoff";
-            sopsFile = ../../modules/shared-secrets.yaml;
+            sopsFile = self.lib.sharedSecrets;
           };
         };
       };

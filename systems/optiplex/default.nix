@@ -18,7 +18,7 @@ in
     ./services/nix-autobuild.nix
     ./services/anki.nix
     inputs.private.nixosModules.compat-proxy
-    { services.compat-proxy.oauthTokenSopsFile = ../../modules/shared-secrets.yaml; }
+    { services.compat-proxy.oauthTokenSopsFile = self.lib.sharedSecrets; }
     ./services/ai.nix
     inputs.private.nixosModules.sieve
     ./services/sieve.nix
@@ -31,8 +31,8 @@ in
         defaultSopsFile = ./secrets.yaml;
 
         secrets = {
-          "services/ntfy/publish-token".sopsFile = ../../modules/shared-secrets.yaml;
-          "jev/api-key".sopsFile = ../../modules/shared-secrets.yaml;
+          "services/ntfy/publish-token".sopsFile = self.lib.sharedSecrets;
+          "jev/api-key".sopsFile = self.lib.sharedSecrets;
           "services/minecraft/RCON_PASSWORD" = { };
           "services/nix-autobuild/deploy-key" = { };
           "services/nix-autobuild/private-deploy-key" = { };
@@ -523,7 +523,7 @@ in
       # shell; this one is what nvim's rhizome talks to notes.niko.ink with.
       sops.secrets."shell_environment/RHIZOME_TOKEN" = {
         owner = "knoff";
-        sopsFile = ../../modules/shared-secrets.yaml;
+        sopsFile = self.lib.sharedSecrets;
       };
     }
 

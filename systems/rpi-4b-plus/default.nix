@@ -39,7 +39,7 @@
   sops = {
     defaultSopsFile = ./secrets.yaml;
     secrets."wifi/home/fritz/PSK0" = { };
-    secrets."services/ntfy/publish-token".sopsFile = ../../modules/shared-secrets.yaml;
+    secrets."services/ntfy/publish-token".sopsFile = self.lib.sharedSecrets;
 
     # wpa_supplicant's secretsFile wants literal `varname=value` lines (see
     # networking.wireless.secretsFile below), which a plain secret can't be --

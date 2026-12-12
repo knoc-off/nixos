@@ -11,6 +11,7 @@
   config,
   lib,
   pkgs,
+  self,
   ...
 }:
 let
@@ -210,10 +211,17 @@ in
 
   # Nobody at the keyboard and nothing audible (sway-audio-idle-inhibit) or
   # fullscreen (the idle_inhibit window rule) for 40 minutes: same off state
-  # as the Ins key.
+  # as the Ins key. The wallpaper slideshow comes first, after 10 minutes.
   home-manager.users.${user}.services.hypridle = {
     enable = true;
     settings.listener = [
+      {
+        timeout = 600;
+        # Music should not hold off the slideshow; tv_slideshow (hyprland.lua)
+        # skips a fullscreen video itself.
+        ignore_inhibit = true;
+        on-timeout = "${lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.tv-remote} slideshow auto";
+      }
       {
         timeout = 2400;
         on-timeout = "${systemctl} start --no-block tv-off.service";

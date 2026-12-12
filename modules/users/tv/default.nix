@@ -456,6 +456,9 @@
               # so local files direct-play (4K/HDR/lossless audio) with no
               # server-side transcode. Also in the noctalia launcher.
               jellyfinDesktop
+
+              # For pairing and settings; streams start as moonlight.service.
+              moonlight-qt
             ];
 
             services.kdeconnect = {
@@ -501,6 +504,47 @@
               };
             };
 
+            # The desktop's screen, streamed by its Sunshine. Native 1080p60.
+            # 40 Mbps: the desktop is on 2.4 GHz Wi-Fi (~104 Mbit/s link rate,
+            # FRITZ!Box 2026-12-12); with a cable to it, 150000+ is fine.
+            # "desktop" is the paired host's name, not a DNS lookup:
+            # pair it by LAN IP, since MagicDNS would route it over the tailnet.
+            # The Steam Controller service lets go of the pad for the stream:
+            # its stick arrows would reach the game too, and SDL leaves the pad
+            # on the stock keymap when it closes it. Starting it again resends
+            # ours. ExecStopPost runs however the stream ends.
+            systemd.user.services.moonlight =
+              let
+                controller = verb: "-${pkgs.systemd}/bin/systemctl ${verb} steam-controller-keymap.service";
+              in
+              {
+                Unit = {
+                  Description = "Moonlight stream from desktop";
+                  PartOf = [ "graphical-session.target" ];
+                  After = [ "graphical-session.target" ];
+                };
+                Service = {
+                  ExecStartPre = controller "stop";
+                  ExecStart = lib.escapeShellArgs [
+                    (lib.getExe pkgs.moonlight-qt)
+                    "stream"
+                    "desktop"
+                    "Desktop"
+                    "--1080"
+                    "--fps"
+                    "60"
+                    "--bitrate"
+                    "40000"
+                    "--video-codec"
+                    "HEVC"
+                    "--display-mode"
+                    "fullscreen"
+                  ];
+                  ExecStopPost = controller "start";
+                  Slice = "app-graphical.slice";
+                };
+              };
+
             # Run-commands the phone can trigger. QJsonObject sorts by key, so
             # the numeric prefixes are what fix the button order on the phone.
             # kdeconnectd only re-sends this list on connect or on a
@@ -544,6 +588,10 @@
                   "32-jellyfin" = {
                     name = "Jellyfin";
                     command = "${tvRemote} app jellyfin";
+                  };
+                  "33-moonlight" = {
+                    name = "Moonlight";
+                    command = "${tvRemote} app moonlight";
                   };
                   "40-close" = {
                     name = "Close Window";

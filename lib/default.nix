@@ -17,6 +17,8 @@ in
   publicIp = import ./public-ip.nix;
   ssh = import ./ssh.nix;
   nixCache = import ./nix-cache.nix;
+  # sops file holding secrets every host shares (tailnet key, ntfy token, ...).
+  sharedSecrets = ../modules/shared-secrets.yaml;
 
   # rust-analyzer settings shared by neovim and opencode, so that whichever
   # client initializes a shared lspmux session proposes the same config.

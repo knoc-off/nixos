@@ -45,9 +45,11 @@ in
         enable = true;
         device = "/dev/nvme0n1";
         encryption = true;
-        # Room for lanzaboote UKIs (~100 MB each) if Secure Boot comes later.
+        # Room for lanzaboote UKIs (~100 MB each).
         espSize = "2G";
         swapSize = "16G";
+        # Sealed key enrolled by hand with systemd-cryptenroll --tpm2-pcrlock (systems/README.md phase 6).
+        tpm2Unlock = true;
       };
     }
 
@@ -55,8 +57,30 @@ in
     {
       boot.custom = {
         enable = true;
-        type = "systemd-boot";
+        type = "lanzaboote";
         efiSupport = true;
+        configurationLimit = 4;
+      };
+
+      # Keys are written to firmware on the next boot, hence autoReboot.
+      # Microsoft keys stay in: the RX 6600 XT option ROM and Windows on sda need them.
+      boot.lanzaboote = {
+        autoGenerateKeys.enable = true;
+        autoEnrollKeys = {
+          enable = true;
+          autoReboot = true;
+        };
+
+        # PCR 0 firmware, 4 boot loader + UKI, 7 Secure Boot policy (1-3 are flaky).
+        # A BIOS update changes PCR 0 and falls back to the passphrase until re-enrolled.
+        measuredBoot = {
+          enable = true;
+          pcrs = [
+            0
+            4
+            7
+          ];
+        };
       };
     }
 
@@ -97,9 +121,16 @@ in
       home-manager.users.${user}.hyprland.monitorPosition = "auto";
       services.greetd = {
         enable = true;
-        settings.default_session = {
-          command = "${pkgs.tuigreet}/bin/tuigreet --time --remember --cmd 'uwsm start hyprland-uwsm.desktop'";
-          user = "greeter";
+        settings = {
+          # Logged in once per boot; logging out falls back to tuigreet below.
+          initial_session = {
+            command = "uwsm start hyprland-uwsm.desktop";
+            inherit user;
+          };
+          default_session = {
+            command = "${pkgs.tuigreet}/bin/tuigreet --time --remember --cmd 'uwsm start hyprland-uwsm.desktop'";
+            user = "greeter";
+          };
         };
       };
     }
@@ -111,6 +142,26 @@ in
       };
       hardware.steam-hardware.enable = true;
       services.pipewire.alsa.support32Bit = true;
+    }
+
+    # Game streaming host for the TV (optiplex runs Moonlight). Streams the
+    # 1080p monitor as-is, so playing here and on the TV is the same session.
+    {
+      services.sunshine = {
+        enable = true;
+        # KMS capture reads the scanout buffer under Hyprland: lowest latency,
+        # and the only Linux path that could carry HDR later.
+        capSysAdmin = true;
+        openFirewall = true;
+        settings = {
+          capture = "kms";
+          encoder = "vaapi";
+          # LAN only, bandwidth is free: spend encoder time on quality.
+          vaapi_quality = "quality";
+          # openFirewall also opens the web UI port; only this box may use it.
+          origin_web_ui_allowed = "pc";
+        };
+      };
     }
 
     {
@@ -230,11 +281,11 @@ in
         secrets = {
           "shell_environment/RHIZOME_TOKEN" = {
             owner = user;
-            sopsFile = ../../modules/shared-secrets.yaml;
+            sopsFile = self.lib.sharedSecrets;
           };
           "firefox/kagi-token" = {
             owner = user;
-            sopsFile = ../../modules/shared-secrets.yaml;
+            sopsFile = self.lib.sharedSecrets;
           };
         };
       };
@@ -312,8 +363,9 @@ in
   users.users.${user} = {
     shell = pkgs.fish;
     isNormalUser = lib.mkDefault true;
+    # No wheel and no sudo: greetd logs this account in at boot and the disk
+    # unlocks from the TPM. Administer the box as root over ssh.
     extraGroups = [
-      "wheel"
       "audio"
       "video"
       "render"
@@ -329,6 +381,9 @@ in
   };
 
   users.users.root.openssh.authorizedKeys.keys = [ self.lib.ssh.user.framework13 ];
+
+  # Wired NIC (MAC 2C:F0:5D:DA:2D:FC); Wi-Fi can't wake the machine
+  networking.interfaces.enp34s0.wakeOnLan.enable = true;
 
   system.stateVersion = "26.05";
 }

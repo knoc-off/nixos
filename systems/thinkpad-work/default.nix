@@ -103,7 +103,7 @@ in
           "shell_environment/_ANTHROPIC_API_KEY".owner = "niko";
           "shell_environment/RHIZOME_TOKEN" = {
             owner = "niko";
-            sopsFile = ../../modules/shared-secrets.yaml;
+            sopsFile = self.lib.sharedSecrets;
           };
           "shell_environment/FIGMA_CLIENTID".owner = "niko";
           "shell_environment/FIGMA_CLIENTSECRET".owner = "niko";

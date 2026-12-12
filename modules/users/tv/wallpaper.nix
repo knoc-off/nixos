@@ -1,8 +1,11 @@
 # The TV's desktop background: a frame from the shows and films below, rolled
 # again every time the tv session starts and from the controller's ring menu
-# (tv-remote wallpaper; "Not this" is tv-remote wallpaper nope). A nightly
+# (tv-remote wallpaper; on its Wallpaper page, "Not this" is tv-remote wallpaper
+# nope and "Browse" picks a frame from a grid, tv-hud/browser.luau). A nightly
 # index ranks every shot of the library (wallpaper.py), and the chosen frame
-# is rendered at 4K through mpv's upscaling shaders. Any configured wallpaper
+# is rendered at 4K through mpv's upscaling shaders. Each roll renders the
+# next frame once it has set its own, so the next roll, at boot too, needs no
+# wait. Any configured wallpaper
 # also replaces Noctalia's bundled one, the "splash" shown when none is set.
 #
 # Tuning: `tv-wallpaper sheet` (as tv) writes a contact sheet of each show's
@@ -48,8 +51,9 @@ let
 
     # A frame's score is its LAION aesthetic score (roughly 3-7) plus
     # prompt_weight times the share of CLIP's vote that goes to `good` when
-    # it has to choose among all of good and bad. The roll picks evenly among
-    # the `pool` best of a show.
+    # it has to choose among all of good and bad, minus up to still_weight for
+    # a shot that moves (a pan, action; nothing for a held frame). The roll
+    # picks evenly among the `pool` best of a show.
     # Shaders: the heavy variants that drop frames in playback (see the mpv
     # profiles in default.nix) are fine for one still. They only run when the
     # frame is upscaled, so 4K sources skip them.
@@ -57,6 +61,8 @@ let
       animation = {
         pool = 40;
         prompt_weight = 2.0;
+        # TODO: still_weight is untuned; check each kind's sheet after the reindex.
+        still_weight = 1.0;
         good = [
           "a painted landscape from an animated film"
           "a wide shot of a strange alien world with giant plants"
@@ -76,6 +82,7 @@ let
       nature = {
         pool = 40;
         prompt_weight = 2.0;
+        still_weight = 1.0;
         good = [
           "a wide shot of the ocean with marine wildlife"
           "a beautiful underwater scene with fish and coral"
@@ -91,6 +98,8 @@ let
       film = {
         pool = 40;
         prompt_weight = 3.0;
+        # Kept below prompt_weight: the stillest film shots are people talking.
+        still_weight = 1.0;
         good = [
           "a wide establishing shot of a science fiction landscape"
           "a spaceship above a planet"
@@ -105,6 +114,11 @@ let
         shaders = [ "${shaders}/FSRCNNX_x2_16-0-4-1.glsl" ];
       };
     };
+
+    # The browser (Browse on the ring's Wallpaper page) shows each show's pool and
+    # past it every frame within this of the show's best score: about 80-600
+    # per show at 1.0. Relative, as scores of different kinds do not compare.
+    browse_within = 1.0;
 
     # Mean thumbnail brightness (0-255) below which a frame never comes up.
     min_luma = 40;
@@ -172,6 +186,18 @@ in
         Install.WantedBy = [ "graphical-session.target" ];
       };
       tv-wallpaper-nope = userUnit "Ban the TV wallpaper and its look-alikes, then roll again" "nope";
+    };
+    # The slideshow (tv-remote slideshow): Hyprland starts and stops it.
+    systemd.user.timers.tv-wallpaper-slideshow = {
+      Unit = {
+        Description = "A new TV wallpaper every few minutes of the slideshow";
+        PartOf = [ "graphical-session.target" ];
+      };
+      Timer = {
+        Unit = "tv-wallpaper.service";
+        OnActiveSec = "3min";
+        OnUnitActiveSec = "3min";
+      };
     };
   };
 

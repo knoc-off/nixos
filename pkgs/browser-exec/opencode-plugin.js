@@ -745,6 +745,17 @@ async function execute(args, holder) {
   }
 }
 
+// For cj-mcp (private input, cj-mcp/server.mjs), which loads this file by
+// path and registers only a module's TOOLS export. One cj-mcp process serves
+// one agent session, so its pid stands in for the session id as lock holder.
+export const TOOLS = {
+  browser_exec: {
+    description: DESCRIPTION,
+    input: INPUT,
+    run: (args) => execute(args, process.env.OPENCODE_SESSION_ID || `cj-mcp-${process.pid}`),
+  },
+};
+
 // Dual entrypoint: opencode v2 calls setup(), v1 (>= 1.18.29) calls
 // server(). An object default also keeps v1's legacy loader from calling
 // every named export as a plugin (one throwing helper aborted the whole

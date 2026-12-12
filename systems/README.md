@@ -155,10 +155,16 @@ nixos-rebuild boot --flake .#<hostname> --target-host root@<ip>
 
 ### Put the firmware into Setup Mode
 
-This has to be done in the BIOS:
+This has to be done in the BIOS. `systemctl reboot --firmware-setup` (as root)
+boots straight into it, so no keypress timing is needed on a remote host.
 
 BIOS -> Secure Boot -> Secure Boot Enable **On** -> Expert Key Management ->
 Custom Mode -> **Delete All Keys**.
+
+Menu paths vary by vendor. Some boards (MSI, for one) keep Secure Boot under an
+"OS Configuration" page and hide or refuse it while CSM (legacy boot) is
+enabled. Set boot mode to UEFI-only, save, reboot back into the BIOS, then enable
+Secure Boot. It takes two passes.
 
 Verify:
 
@@ -203,13 +209,26 @@ Secure Boot: enabled (user)       # or (deployed) from Audit Mode
 Measured UKI: yes
 ```
 
+`Secure Boot: disabled` with no suffix means the keys were enrolled (the
+firmware left Setup Mode) but the BIOS Secure Boot switch is off. Turn it on in
+the BIOS. Don't wipe keys again. Confirm the enrollment from the OS with:
+
+```sh
+ls /sys/firmware/efi/efivars/ | grep -E '^(PK|KEK|db)-'
+```
+
 ## 5. Measured boot
 
-Check TPM support first. Stop if this prints anything but `yes`:
+Check TPM support first, as root. Stop if this prints anything but `yes`:
 
 ```sh
 /run/current-system/systemd/lib/systemd/systemd-pcrlock is-supported
 ```
+
+As a normal user it fails with `Permission denied` on `/dev/tpmrm0`, which says
+nothing about TPM support. If `bootctl status` shows `TPM2 Support: no` and
+`/sys/class/tpm/` is empty, the firmware TPM is off in the BIOS (AMD fTPM or
+Intel PTT, usually under Security or Trusted Computing).
 
 ```nix
 boot.lanzaboote.measuredBoot = {
@@ -233,6 +252,9 @@ ls /var/lib/pcrlock.d/
 ```
 
 ## 6. TPM2 auto-unlock
+
+Secure Boot must already show `enabled` before you enroll. PCR 7 records the
+Secure Boot state, so switching it on afterwards breaks the unlock.
 
 Enroll once, by hand. The sealed key lives in the LUKS header, not the Nix store:
 

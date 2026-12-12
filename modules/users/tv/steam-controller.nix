@@ -24,7 +24,7 @@ let
     A = "key:RETURN";
     B = "key:ESCAPE";
     RT = "mouse:LEFT";
-    LT = "mouse:RIGHT";
+    LT = "mouse:RIGHT"; # also "actions": the overview's window page, the browser's order
     RPAD_CLICK = "mouse:LEFT";
     # The stick is read by the service itself (deadzone, one arrow at a time).
     PAD_UP = "key:UP";
@@ -63,4 +63,16 @@ in
       RestartPreventExitStatus = 2;
     };
   };
+
+  # The tv user's moonlight.service stops this for a stream and starts it
+  # again after (modules/users/tv/default.nix).
+  security.polkit.extraConfig = ''
+    polkit.addRule(function(action, subject) {
+      if (subject.user == "tv" &&
+          action.id == "org.freedesktop.systemd1.manage-units" &&
+          action.lookup("unit") == "steam-controller-keymap.service" &&
+          ["start", "stop"].indexOf(action.lookup("verb")) >= 0)
+        return polkit.Result.YES;
+    });
+  '';
 }

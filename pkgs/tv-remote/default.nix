@@ -9,6 +9,7 @@
   hyprland,
   jq,
   pipewire,
+  playerctl,
   procps,
   systemd,
 }:
@@ -21,6 +22,7 @@ writeShellApplication {
     hyprland
     jq
     pipewire
+    playerctl
     procps
     systemd
   ];
@@ -61,11 +63,15 @@ writeShellApplication {
       next|prev   focus the next/previous window along the tape
       close       close the focused window
       launcher    toggle the noctalia launcher
-      app NAME    focus NAME if running, else start it (firefox, spotify, jellyfin)
+      app NAME    focus NAME if running, else start it (firefox, spotify, jellyfin, moonlight)
       playing [NAME]  focus the window that is playing audio, else app NAME
+      media play|next|prev  play/pause, next or previous track of the current player
       sleep       stop the whole TV stack (the Ins key brings it back)
+      slideshow [auto]  wallpapers until a key; auto (the idle timeout) not over a video or menu
       wallpaper   roll a new wallpaper (tv-wallpaper.service)
       wallpaper nope  ban this one and its look-alikes, then roll
+      wallpaper list  the frames rolls pick from, as json
+      wallpaper set THUMB  set the frame of a thumbnail from list
     EOF
     }
 
@@ -97,6 +103,16 @@ writeShellApplication {
         done
         if [ -n "''${2:-}" ]; then exec "$0" app "$2"; fi
         ;;
+      # playerctld (modules/users/tv) makes the most recently active player
+      # the current one.
+      media)
+        case "''${2:-}" in
+          play) playerctl play-pause ;;
+          next) playerctl next ;;
+          prev) playerctl previous ;;
+          *) echo "tv-remote: unknown media command ''${2:-}" >&2; exit 1 ;;
+        esac
+        ;;
       app)
         case "''${2:-}" in
           firefox)
@@ -122,6 +138,15 @@ writeShellApplication {
               dispatch 'hl.dsp.exec_cmd("jellyfin-desktop --tv --fullscreen")'
             fi
             ;;
+          moonlight)
+            if running moonlight; then
+              dispatch 'hl.dsp.focus({ window = "class:(?i).*moonlight.*" })'
+            else
+              # A unit: it hands the Steam Controller over and back
+              # (modules/users/tv/default.nix).
+              systemctl --user start moonlight.service
+            fi
+            ;;
           *) echo "tv-remote: unknown app ''${2:-}" >&2; exit 1 ;;
         esac
         ;;
@@ -130,12 +155,20 @@ writeShellApplication {
         # this session, caller included, hence --no-block.
         systemctl start --no-block tv-off.service
         ;;
+      # tv_slideshow lives in the Hyprland config (modules/hyprland-tv/hyprland.lua).
+      slideshow)
+        hyprctl eval "tv_slideshow(''${2:+true})" >/dev/null
+        ;;
       # A frame takes a few seconds; the unit (modules/users/tv/wallpaper.nix)
       # also makes a second press during a roll a no-op.
       wallpaper)
         case "''${2:-}" in
           "") systemctl --user start --no-block tv-wallpaper.service ;;
           nope) systemctl --user start --no-block tv-wallpaper-nope.service ;;
+          # tv-wallpaper from $PATH: it lives in the tv user's profile
+          # (modules/users/tv/wallpaper.nix), not in this package.
+          list) exec tv-wallpaper list ;;
+          set) exec tv-wallpaper set "''${3:?tv-remote: wallpaper set needs a thumbnail}" ;;
           *) echo "tv-remote: unknown wallpaper command $2" >&2; exit 1 ;;
         esac
         ;;

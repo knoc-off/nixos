@@ -70,6 +70,18 @@
         [
           # Explicitly disable standard fprintd on the greeter.
           { greetd.fprintAuth = false; }
+          # nixpkgs' greetd module substacks "login", which would pull grosshack
+          # in through the back door and desync tuigreet ("expected Args or
+          # Cancel, got: PamResponse"). Give greetd its own default stack again.
+          {
+            greetd = {
+              useDefaultRules = lib.mkForce true;
+              startSession = true;
+              rules = lib.genAttrs [ "auth" "account" "password" "session" ] (_: {
+                login.enable = false;
+              });
+            };
+          }
         ]
         ++ (map mkGrosshackService pamServices)
       );

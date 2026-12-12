@@ -1,9 +1,14 @@
--- Ring menu for the Steam Controller. Y opens it (hyprland-tv/hyprland.lua),
--- which also enters a Hyprland submap whose binds send these IPC events:
---   open <menu> | up | down | left | right | prev | next | select | close
+-- Ring menu for the Steam Controller: one ring of pages, LB/RB between them
+-- (the tab strip under the disc). Y always opens it on Apps; LT in the
+-- overview opens it on Window, for the selected window. Both binds live in
+-- hyprland-tv/hyprland.lua, which also enters a Hyprland submap whose binds
+-- send these IPC events:
+--   open <page> <submap> | up | down | left | right | prev | next | page |
+--   options | select | close
 -- Those binds leave the submap themselves; a click on an item has to leave it
 -- from here (tv_menu_leave in hyprland.lua).
 local parts = require("./parts.luau")
+local browser = require("./browser.luau")
 
 local TV_REMOTE, HYPRCTL = "@tv_remote@", "@hyprctl@"
 
@@ -11,19 +16,30 @@ local function dispatch(code)
 	return { HYPRCTL, "dispatch", code }
 end
 
+local OVERVIEW_OFF = { HYPRCTL, "eval", 'hl.plugin.scrolloverview._dispatch("overview", "off")' }
+
 local function toWorkspace(n)
 	return {
 		label = "To " .. n,
 		glyph = "square-number-" .. n,
-		-- follow = false: the overview stays where it is and shows the move.
-		run = dispatch("hl.dsp.window.move({ workspace = " .. n .. ", follow = false })"),
+		-- In the overview the window goes alone and the overview shows the
+		-- move; anywhere else the view follows, or the window would just
+		-- vanish. Runs after the ring's submap is gone, so this sees the
+		-- overview's.
+		run = {
+			HYPRCTL,
+			"eval",
+			"hl.dispatch(hl.dsp.window.move({ workspace = "
+				.. n
+				.. ', follow = hl.get_current_submap() ~= "scrolloverview" }))',
+		},
 	}
 end
 
 -- With windows tiled to fill the screen, fullscreen looks the same either way
 -- but still matters (direct scanout, the idle inhibit rule, Firefox's
 -- toolbars), so the item says which way it goes, read from the focused window
--- each time the window menu opens (onIpc).
+-- each time the window page comes up (enter).
 local FULLSCREEN = {
 	run = {
 		HYPRCTL,
@@ -38,47 +54,76 @@ local function setFullscreen(on)
 end
 setFullscreen(false)
 
--- Items start at the top and go clockwise. `icon` is an app id for
--- noctalia.appIconPath, `glyph` a Tabler name. `alt` is the menu a back grip
--- flips to, for actions that should not be one stray press away.
+-- Items start at the top and go clockwise; the first is selected on open, so
+-- it is the most likely pick and never a destructive one. With 4 or 8 items
+-- the stick's four directions land exactly on items: the 4-item pages are a
+-- d-pad, and on Apps Sleep sits at the bottom, opposite Jellyfin. `icon` is an
+-- app id for noctalia.appIconPath, `glyph` a Tabler name, `danger` turns the
+-- selection red.
 local MENUS = {
-	apps = {
-		title = "Apps",
-		alt = "more",
-		items = {
-			{ label = "Jellyfin", icon = "org.jellyfin.JellyfinDesktop", run = { TV_REMOTE, "app", "jellyfin" } },
-			{ label = "Spotify", icon = "spotify", run = { TV_REMOTE, "app", "spotify" } },
-			{ label = "Firefox", icon = "firefox", run = { TV_REMOTE, "app", "firefox" } },
-			{ label = "mGBA", icon = "io.mgba.mGBA", run = dispatch('hl.dsp.exec_cmd("mgba-qt")') },
-			{ label = "Search", glyph = "search", run = { TV_REMOTE, "launcher" } },
-			{ label = "Wallpaper", glyph = "dice-5", run = { TV_REMOTE, "wallpaper" } },
-			{ label = "Sleep", glyph = "zzz", run = { TV_REMOTE, "sleep" } },
-		},
-	},
-	more = {
-		title = "More",
-		alt = "apps",
-		items = {
-			{ label = "Not this", glyph = "thumb-down", run = { TV_REMOTE, "wallpaper", "nope" } },
-		},
-	},
-	-- For the overview's selected window, which is Hyprland's focused one.
+	-- For the focused window, which in the overview is the selected one. The
+	-- only page whose items act inside the overview; the others close it first.
 	window = {
 		title = "Window",
 		items = {
-			{ label = "Close", glyph = "x", run = { TV_REMOTE, "close" } },
 			FULLSCREEN,
 			toWorkspace(1),
 			toWorkspace(2),
 			toWorkspace(3),
+			{ label = "Close", glyph = "x", danger = true, run = { TV_REMOTE, "close" } },
+		},
+	},
+	apps = {
+		title = "Apps",
+		items = {
+			{ label = "Jellyfin", icon = "org.jellyfin.JellyfinDesktop", run = { TV_REMOTE, "app", "jellyfin" } },
+			{ label = "Spotify", icon = "spotify", run = { TV_REMOTE, "app", "spotify" } },
+			{ label = "Firefox", icon = "firefox", run = { TV_REMOTE, "app", "firefox" } },
+			{ label = "Moonlight", icon = "com.moonlight_stream.Moonlight", run = { TV_REMOTE, "app", "moonlight" } },
+			{ label = "Sleep", glyph = "zzz", danger = true, run = { TV_REMOTE, "sleep" } },
+			{ label = "mGBA", icon = "io.mgba.mGBA", run = dispatch('hl.dsp.exec_cmd("mgba-qt")') },
+			{ label = "Search", glyph = "search", run = { TV_REMOTE, "launcher" } },
+			-- Also on the Wallpaper page; here as the one-press roll it always was.
+			{ label = "Wallpaper", glyph = "dice-5", run = { TV_REMOTE, "wallpaper" } },
+		},
+	},
+	media = {
+		title = "Playing",
+		items = {
+			{ label = "Play / pause", glyph = "player-play", run = { TV_REMOTE, "media", "play" } },
+			{ label = "Next", glyph = "player-track-next", run = { TV_REMOTE, "media", "next" } },
+			-- tv-dialog is from the optiplex system config, on the session's PATH.
+			{ label = "Dialogue boost", glyph = "speakerphone", run = dispatch('hl.dsp.exec_cmd("tv-dialog")') },
+			{ label = "Previous", glyph = "player-track-prev", run = { TV_REMOTE, "media", "prev" } },
+		},
+	},
+	wallpaper = {
+		title = "Wallpaper",
+		items = {
+			{ label = "New", glyph = "dice-5", run = { TV_REMOTE, "wallpaper" } },
+			{ label = "Not this", glyph = "thumb-down", run = { TV_REMOTE, "wallpaper", "nope" } },
+			{ label = "Slideshow", glyph = "slideshow", run = { TV_REMOTE, "slideshow" } },
+			-- Reopens the submap the item just left, for browser.luau.
+			{ label = "Browse", glyph = "photo", run = { HYPRCTL, "eval", 'tv_menu_open("wallpapers", "tvmenu-browser")' } },
 		},
 	},
 }
+-- LB/RB order, wrapping. Apps is the home page; Window is one press left of
+-- it, so "Y, LB, A" is fullscreen for whatever is on screen.
+local PAGES = { "window", "apps", "media", "wallpaper" }
 
 -- The disc, the circle the item centres sit on, and an item; sized so the
 -- centre text (230 x 160) clears the items for up to 8 of them.
 local SIZE, RADIUS, ITEM = 620, 225, 132
-local current, sel = nil, 1
+-- Open and page-change animation, in ms, and how far a page slides in.
+local ANIM, SLIDE = 160, 48
+
+local page, current, sel = nil, nil, 1
+local fromOverview = false
+-- Focused window's title, for the Window page's centre.
+local windowTitle = nil
+-- ms since open / since the page changed, and the side the page came from.
+local openT, pageT, pageDir = ANIM, ANIM, 0
 
 -- The stick, from steam-controller-keymap (modules/users/tv): "x y", x right
 -- and y up, each -1..1. Pushed past POINT, it points at an item by angle.
@@ -112,37 +157,74 @@ local function move(dx, dy)
 	sel = best
 end
 
+local function ease(t)
+	return 1 - (1 - math.min(t / ANIM, 1)) ^ 3
+end
+
 local render
 
-local function finish(byClick, run)
-	current = nil
-	layer.setNeedsFrameTick(false)
-	render()
-	if not byClick then
-		if run then
-			noctalia.runAsync(run)
-		end
+-- Shows a page; dir is the side it slides in from (-1 left, 1 right, 0 none).
+local function enter(name, dir)
+	page, current, sel = name, MENUS[name], 1
+	pageT, pageDir = if dir == 0 then ANIM else 0, dir
+	if name ~= "window" then
 		return
 	end
-	-- Leave the submap before the action, which may change focus or the
-	-- submap itself.
-	noctalia.runAsync({ HYPRCTL, "eval", "tv_menu_leave()" }, function()
-		if run then
-			noctalia.runAsync(run)
+	-- Shown as "Fullscreen" until hyprctl answers, a few ms later.
+	setFullscreen(false)
+	windowTitle = nil
+	noctalia.runAsync({ HYPRCTL, "-j", "activewindow" }, function(result)
+		local ok, win = pcall(noctalia.json.decode, result.stdout)
+		win = if ok and type(win) == "table" then win else {}
+		-- fullscreen is a mode bitmask: 1 maximized, 2 fullscreen.
+		setFullscreen(bit32.band(tonumber(win.fullscreen) or 0, 2) ~= 0)
+		windowTitle = if type(win.title) == "string" and win.title ~= "" then win.title else win.class
+		if page == "window" and current then
+			render()
 		end
 	end)
 end
 
+-- Runs the commands one after another.
+local function chain(cmds, i)
+	i = i or 1
+	if cmds[i] then
+		noctalia.runAsync(cmds[i], function()
+			chain(cmds, i + 1)
+		end)
+	end
+end
+
+local function finish(byClick, run)
+	local cmds = {}
+	-- Leave the submap before the action, which may change focus or the
+	-- submap itself.
+	if byClick then
+		table.insert(cmds, { HYPRCTL, "eval", "tv_menu_leave()" })
+	end
+	if run and fromOverview and page ~= "window" then
+		table.insert(cmds, OVERVIEW_OFF)
+	end
+	if run then
+		table.insert(cmds, run)
+	end
+	current = nil
+	layer.setNeedsFrameTick(false)
+	render()
+	chain(cmds)
+end
+
 local function item(i, it)
 	local selected = i == sel
+	local accent = if it.danger then "error" else "primary"
 	return {
 		key = "item-" .. it.label,
 		align = "center",
 		justify = "center",
 		gap = 6,
 		radius = ITEM / 2,
-		fill = if selected then "primary/0.3" else "surface_container_high",
-		border = if selected then "primary" else "on_surface/0.15",
+		fill = if selected then accent .. "/0.3" else "surface_container_high",
+		border = if selected then accent else "on_surface/0.15",
 		borderWidth = if selected then 3 else 1,
 		scale = if selected then 1.12 else 1,
 		onClick = function()
@@ -160,11 +242,41 @@ local function item(i, it)
 	}
 end
 
+-- "[LB] Window  Apps  Playing  Wallpaper [RB]", the current page lit.
+local function tabs()
+	local nodes = { parts.button("LB") }
+	for _, name in ipairs(PAGES) do
+		local on = name == page
+		table.insert(nodes, ui.label({
+			key = "tab-" .. name,
+			text = MENUS[name].title,
+			fontSize = 20,
+			fontWeight = if on then "bold" else nil,
+			color = if on then "primary" else "on_surface/0.55",
+		}))
+	end
+	table.insert(nodes, parts.button("RB"))
+	return ui.row({
+		key = "tabs",
+		gap = 22,
+		align = "center",
+		justify = "center",
+		paddingH = 14,
+		paddingV = 10,
+		radius = 26,
+		fill = "surface/0.94",
+		border = "on_surface/0.12",
+		borderWidth = 1,
+	}, nodes)
+end
+
 function render()
 	if not current then
 		layer.render(parts.hidden())
 		return
 	end
+	local shown, slid = ease(openT), ease(pageT)
+	local slide = pageDir * SLIDE * (1 - slid)
 	-- No absolute positioning: a row lays its children out left to right, so
 	-- each is translated from where the row put it (`used`) to its place.
 	local nodes, used = {}, 0
@@ -185,35 +297,53 @@ function render()
 	local items = current.items
 	for i, it in ipairs(items) do
 		local props, children = item(i, it)
+		props.opacity = slid
 		local x, y = pos(i, #items)
-		place(ui.column, props, children, x, y, ITEM, ITEM)
+		place(ui.column, props, children, x + slide, y, ITEM, ITEM)
 	end
-	place(ui.column, { key = "centre", align = "center", justify = "center", gap = 8 }, {
-		ui.label({ key = "title", text = current.title, fontSize = 18, color = "on_surface/0.6" }),
+	place(ui.column, { key = "centre", align = "center", justify = "center", gap = 8, opacity = slid }, {
+		ui.label({
+			key = "title",
+			text = if page == "window" and windowTitle then windowTitle else current.title,
+			fontSize = 18,
+			color = "on_surface/0.6",
+			maxWidth = 220,
+			maxLines = 1,
+		}),
 		ui.label({ key = "label", text = items[sel].label, fontSize = 30, fontWeight = "bold", maxWidth = 220, maxLines = 2, textAlign = "center" }),
 		parts.hints({ { { "A" }, "Select" }, { { "B" }, "Close" } }),
-	}, 0, 0, 230, 160)
-	layer.render(ui.row({ key = "ring", width = SIZE, height = SIZE, align = "start", justify = "start" }, nodes))
+	}, slide, 0, 230, 160)
+	layer.render(ui.column({ key = "menu", gap = 20, align = "center", opacity = shown, scale = 0.94 + 0.06 * shown }, {
+		ui.row({ key = "ring", width = SIZE, height = SIZE, align = "start", justify = "start" }, nodes),
+		tabs(),
+	}))
 end
 
 local STEP = { up = { 0, -1 }, down = { 0, 1 }, left = { -1, 0 }, right = { 1, 0 } }
 
+local function turn(dir)
+	local i = table.find(PAGES, page) or 1
+	enter(PAGES[(i - 1 + dir) % #PAGES + 1], dir)
+	render()
+end
+
 function onIpc(event, payload)
+	local name, submap = (payload or ""):match("^(%S*)%s*(%S*)")
+	if event == "open" and name == "wallpapers" then
+		browser.open()
+		return
+	elseif browser.isOpen() then
+		browser.onIpc(event)
+		return
+	end
 	if event == "open" then
-		current, sel = MENUS[payload], 1
-		layer.setNeedsFrameTick(current ~= nil)
-		if current == MENUS.window then
-			-- Shown as "Fullscreen" until hyprctl answers, a few ms later.
-			setFullscreen(false)
-			noctalia.runAsync({ HYPRCTL, "-j", "activewindow" }, function(result)
-				local ok, win = pcall(noctalia.json.decode, result.stdout)
-				-- fullscreen is a mode bitmask: 1 maximized, 2 fullscreen.
-				setFullscreen(ok and type(win) == "table" and bit32.band(tonumber(win.fullscreen) or 0, 2) ~= 0)
-				if current == MENUS.window then
-					render()
-				end
-			end)
+		if not MENUS[name] then
+			return
 		end
+		fromOverview = submap == "tvmenu-overview"
+		enter(name, 0)
+		openT = 0
+		layer.setNeedsFrameTick(true)
 		render()
 	elseif not current then
 		return
@@ -221,17 +351,16 @@ function onIpc(event, payload)
 		finish(false, current.items[sel].run)
 	elseif event == "close" then
 		finish(false)
-	elseif event == "page" then
-		if current.alt then
-			current, sel = MENUS[current.alt], 1
+	elseif event == "next" or event == "page" then
+		turn(1)
+	elseif event == "prev" then
+		turn(-1)
+	elseif event == "options" then
+		-- LT: actions for what is on screen, wherever the ring is.
+		if page ~= "window" then
+			enter("window", -1)
 			render()
 		end
-	elseif event == "next" then
-		sel = sel % #current.items + 1
-		render()
-	elseif event == "prev" then
-		sel = (sel - 2) % #current.items + 1
-		render()
 	elseif STEP[event] then
 		-- The stick also sends arrows (steam-controller-keymap); while it is
 		-- pushed, its angle already picks the item. The left pad still steps.
@@ -243,22 +372,26 @@ function onIpc(event, payload)
 	end
 end
 
--- Every frame while open: follow the stick's angle, and keep the last item
--- when it springs back to the centre.
-function onFrameTick()
+-- Every frame while open: the open and page animations, and the stick's
+-- angle, keeping the last item when it springs back to the centre.
+function onFrameTick(deltaMs)
 	if not current then
 		return
 	end
+	local dirty = openT < ANIM or pageT < ANIM
+	local dt = tonumber(deltaMs) or 16
+	openT += dt
+	pageT += dt
 	local x, y = stick()
-	if x * x + y * y < POINT * POINT then
-		return
-	end
-	local n = #current.items
-	-- Screen angle (y down), with item 1 at the top (-90) and the rest clockwise.
-	local deg = math.deg(math.atan2(-y, x))
-	local i = math.round((deg + 90) / (360 / n)) % n + 1
-	if i ~= sel then
+	if x * x + y * y >= POINT * POINT then
+		local n = #current.items
+		-- Screen angle (y down), with item 1 at the top (-90) and the rest clockwise.
+		local deg = math.deg(math.atan2(-y, x))
+		local i = math.round((deg + 90) / (360 / n)) % n + 1
+		dirty = dirty or i ~= sel
 		sel = i
+	end
+	if dirty then
 		render()
 	end
 end

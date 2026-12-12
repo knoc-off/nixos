@@ -61,6 +61,14 @@ hl.config({
 		direct_scanout = 2, -- 0 = off, 1 = on, 2 = auto
 	},
 
+	-- Within this delay of the last wheel bind, Hyprland skips the binds and
+	-- hands the scroll to the window (default 300 ms), so a quick second grip
+	-- press scrolled the app under the ring. Only the ring's submaps bind the
+	-- wheel, and a grip press is one click, so nothing needs the throttle.
+	binds = {
+		scroll_event_delay = 0,
+	},
+
 	cursor = {
 		warp_on_change_workspace = true,
 		inactive_timeout = 3,
@@ -143,6 +151,8 @@ end
 hl.window_rule({ match = { class = "firefox" }, workspace = "1" })
 hl.window_rule({ match = { class = "(?i)spotify" }, workspace = "2" })
 hl.window_rule({ match = { class = "org.jellyfin.JellyfinDesktop" }, workspace = "3" })
+-- Loose match: the Qt window and SDL's stream window may not share an app_id.
+hl.window_rule({ match = { class = "(?i).*moonlight.*" }, workspace = "4" })
 
 -- Jellyfin is the one thing the session opens by itself, so the stack comes up
 -- on it. Started by Hyprland rather than as a unit: the mpv it spawns needs
@@ -153,8 +163,8 @@ end)
 
 -- sway-audio-idle-inhibit already covers audible playback; this covers a paused
 -- or silent fullscreen video so the idle timeout doesn't end the session
--- mid-movie.
-hl.window_rule({ match = { class = "mpv|firefox|org.jellyfin.JellyfinDesktop" }, idle_inhibit = "fullscreen" })
+-- mid-movie. Moonlight: gamepad input does not count as activity.
+hl.window_rule({ match = { class = "mpv|firefox|org.jellyfin.JellyfinDesktop|(?i:.*moonlight.*)" }, idle_inhibit = "fullscreen" })
 
 -- Keybinds
 hl.bind(mainMod .. " + w", hl.dsp.window.close())
@@ -221,15 +231,20 @@ hl.bind("F7", hl.dsp.exec_cmd(env.tv_remote .. " prev")) -- LB
 hl.bind("F9", hl.dsp.exec_cmd(env.tv_remote .. " next")) -- RB
 
 -- Ring menu (the tv-hud noctalia plugin, modules/hyprland-tv/tv-hud): Y opens
--- the apps ring, or in the overview the selected window's actions. While it
--- is open, one of these submaps routes the controller to it; each names the
--- submap to return to.
-local MENU_BACK = { tvmenu = "reset", ["tvmenu-overview"] = "scrolloverview" }
+-- it on Apps, everywhere; LB/RB turn its pages. LT means "actions for what is
+-- on screen": in the overview it opens the ring on the selected window's
+-- page, in the wallpaper browser it changes the order. While the ring is
+-- open, one of these submaps routes the controller to it; each names the
+-- submap to return to. tvmenu-browser is the ring's wallpaper browser.
+local MENU_BACK = { tvmenu = "reset", ["tvmenu-overview"] = "scrolloverview", ["tvmenu-browser"] = "reset" }
 local function menu_msg(event, arg)
 	hl.exec_cmd(env.noctalia .. " msg plugin niko/tv-hud:ring focused " .. event .. (arg and " " .. arg or ""))
 end
-local function menu_open(menu, submap)
-	menu_msg("open", menu)
+-- Global: the plugin opens the wallpaper browser over `hyprctl eval`, after
+-- the ring item that asks for it has left the submap. The ring gets the
+-- submap too: from the overview's, its items close the overview first.
+function tv_menu_open(menu, submap)
+	menu_msg("open", menu .. " " .. submap)
 	hl.dispatch(hl.dsp.submap(submap))
 end
 -- Global: the plugin calls it over `hyprctl eval` after a click on an item.
@@ -242,8 +257,8 @@ function tv_menu_leave()
 end
 for submap in pairs(MENU_BACK) do
 	hl.define_submap(submap, function()
-		-- The back grips scroll (steam-controller.nix): either flips to the
-		-- ring's alt page.
+		-- The back grips scroll (steam-controller.nix): the ring's next page,
+		-- the browser's next screen. mouse:273 is LT.
 		for key, event in pairs({
 			up = "up",
 			down = "down",
@@ -253,6 +268,7 @@ for submap in pairs(MENU_BACK) do
 			F9 = "next",
 			mouse_up = "page",
 			mouse_down = "page",
+			["mouse:273"] = "options",
 		}) do
 			hl.bind(key, function()
 				menu_msg(event)
@@ -271,7 +287,7 @@ for submap in pairs(MENU_BACK) do
 	end)
 end
 hl.bind("F4", function() -- Y
-	menu_open("apps", "tvmenu")
+	tv_menu_open("apps", "tvmenu")
 end)
 
 -- The overview's own submap is defined by scroll-overview (plugins.lua); these
@@ -283,18 +299,73 @@ if hl.plugin.scrolloverview then
 		hl.bind("F7", so.navigate("left")) -- LB
 		hl.bind("F9", so.navigate("right")) -- RB
 		hl.bind("F4", function() -- Y
-			menu_open("window", "tvmenu-overview")
+			tv_menu_open("apps", "tvmenu-overview")
+		end)
+		-- LT. A bare click does nothing in this submap (plugins.lua).
+		hl.bind("mouse:273", function()
+			tv_menu_open("window", "tvmenu-overview")
 		end)
 	end)
 end
 
+-- Slideshow: the wallpaper alone on an empty workspace, a new frame every few
+-- minutes (tv-wallpaper-slideshow.timer, modules/users/tv/wallpaper.nix),
+-- until a key or a click. The idle timeout (modules/users/tv/power.nix) and
+-- the ring start it.
+local SLIDESHOW = "slideshow"
+local function slideshow_end()
+	if hl.get_current_submap() == SLIDESHOW then
+		hl.dispatch(hl.dsp.submap("reset"))
+		hl.exec_cmd("systemctl --user stop tv-wallpaper-slideshow.timer")
+	end
+end
+local function slideshow_leave()
+	if hl.get_current_submap() == SLIDESHOW then
+		slideshow_end()
+		hl.dispatch(hl.dsp.focus({ workspace = "previous" }))
+	end
+end
+-- Global: `tv-remote slideshow [auto]` calls it over `hyprctl eval`. auto is
+-- the idle timeout, which ignores inhibitors so that music does not hold it
+-- off; a fullscreen video, an open menu or the overview still do.
+function tv_slideshow(auto)
+	local submap = hl.get_current_submap()
+	if submap == SLIDESHOW or (auto and submap ~= "") then
+		return
+	end
+	local win = auto and hl.get_active_window()
+	-- fullscreen is a mode bitmask: 1 maximized, 2 fullscreen.
+	if win and ((win.fullscreen or 0) & 2) ~= 0 then
+		local class = win.class:lower()
+		if class == "mpv" or class == "firefox" or class:find("moonlight", 1, true) then
+			return
+		end
+	end
+	hl.dispatch(hl.dsp.focus({ workspace = "name:" .. SLIDESHOW }))
+	hl.dispatch(hl.dsp.submap(SLIDESHOW))
+	hl.exec_cmd("systemctl --user start tv-wallpaper-slideshow.timer")
+end
+hl.define_submap(SLIDESHOW, function()
+	-- Every key, button and click that no universal bind (play, volume, Steam)
+	-- takes: swallowed, and back to where the slideshow started. Pointer
+	-- motion alone cannot end it, Lua has no hook for it.
+	hl.bind("catchall", slideshow_leave, { ignore_mods = true })
+end)
+-- Also when something else changes the workspace: the phone, the overview.
+hl.on("workspace.active", function(ws)
+	if not ws or ws.name ~= SLIDESHOW then
+		slideshow_end()
+	end
+end)
+
 hl.bind("F10", function() -- Steam
 	-- An open ring goes first: the overview would remember its submap and
-	-- return to it on close, without the ring.
+	-- return to it on close, without the ring. The slideshow's too.
 	if MENU_BACK[hl.get_current_submap()] then
 		menu_msg("close")
 		tv_menu_leave()
 	end
+	slideshow_leave()
 	hl.plugin.scrolloverview.overview("toggle all")
 end, { submap_universal = true })
 

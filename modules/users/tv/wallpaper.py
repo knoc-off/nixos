@@ -3,8 +3,13 @@
   index   nightly: decode each new video once at 2 fps, keep the sharpest frame
           of every shot and score it (CLIP ViT-L/14, LAION aesthetic head)
   roll    pick a show, each equally likely, then one of its best frames;
-          render it through mpv's upscaling shaders and set it in Noctalia
+          render it through mpv's upscaling shaders and set it in Noctalia.
+          Each roll also renders the next one, so the next roll (the next
+          boot included) shows it at once
   nope    ban the current frame, push down look-alikes in every show, roll
+  list    each show's frames within browse_within of its best (at least its
+          pool) as json, for the HUD's wallpaper browser
+  set     render and set the frame of one thumbnail from `list`
   sheet   contact sheets of each show's pool, for tuning the config
   selftest
 
@@ -38,6 +43,8 @@ FPS = 2
 CUT = 12.0
 MAX_SHOT = 16
 RENDER = (3840, 2160)
+# The frame the next roll shows, already rendered, and its current.json entry.
+NEXT, NEXT_META = STATE / "next.jpg", STATE / "next.json"
 
 
 def run(cmd, **kw):
@@ -102,15 +109,20 @@ def decode(path, w, h, transfer, vaapi):
     fmt = "p010" if transfer in HDR else "nv12"
     hw = ["-hwaccel", "vaapi", "-hwaccel_device", vaapi, "-hwaccel_output_format", "vaapi"]
     tail = f"{tonemap(transfer)}format=rgb24"
+    # The first frame at or after each 1/FPS step: what mpv --start=t shows in
+    # render(). The fps filter rounds to the nearest step and so yields a frame
+    # up to half a step later.
+    pick = rf"select='isnan(prev_t)+gt(floor({FPS}*t)\,floor({FPS}*prev_t))'"
     # The GPU decodes and scales at ~19x realtime for almost no CPU; the CPU
     # chain is the fallback for files or setups vaapi cannot handle.
-    chains = [(hw, f"fps={FPS},scale_vaapi=w={tw}:h={th}:format={fmt},hwdownload,format={fmt},{tail}"),
-              ([], f"fps={FPS},scale={tw}:{th},{tail}")]
+    chains = [(hw, f"{pick},scale_vaapi=w={tw}:h={th}:format={fmt},hwdownload,format={fmt},{tail}"),
+              ([], f"{pick},scale={tw}:{th},{tail}")]
     size = tw * th * 3
     for pre, vf in chains:
         with tempfile.TemporaryFile() as err:
+            # passthrough: a constant-rate output would pad select's gaps with copies.
             p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", *pre, "-i", str(path),
-                                  "-vf", vf, "-f", "rawvideo", "-"],
+                                  "-vf", vf, "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
                                  stdout=subprocess.PIPE, stderr=err)
             n = 0
             while len(buf := p.stdout.read(size)) == size:
@@ -145,22 +157,41 @@ def measure(rgb):
     return blocks, float(lap.var()), float(g.mean())
 
 
+def hue(rgb):
+    """The frame's overall hue in degrees (0 red, 120 green, 240 blue), or None
+    for a nearly colourless one, for the browser's colour order."""
+    x = rgb.reshape(-1, 3).astype(np.float32) / 255
+    # Each pixel on the hexagonal colour wheel, so vivid pixels pull hardest.
+    a = (x[:, 0] - (x[:, 1] + x[:, 2]) / 2).mean()
+    b = (np.sqrt(3) / 2 * (x[:, 1] - x[:, 2])).mean()
+    # shortcut: 0.04 is a guess at "grey", not tuned on the library; raise it
+    # if muddy frames scatter through the rainbow.
+    if np.hypot(a, b) < 0.04:
+        return None
+    return round(float(np.degrees(np.arctan2(b, a))) % 360)
+
+
 def shots(frames):
-    """Yield (t, rgb, sharpness, luma): the sharpest frame of each shot."""
-    best, prev, length = None, None, 0
+    """Yield (t, rgb, sharpness, luma, motion, length): the sharpest frame of
+    each shot, the shot's mean change between frames (0 still, under CUT) and
+    its length in frames."""
+    best, prev, length, moved = None, None, 0, 0.0
     for t, rgb in frames:
         blocks, sharp, luma = measure(rgb)
-        if prev is None or np.abs(blocks - prev).mean() > CUT or length >= MAX_SHOT:
+        diff = 0.0 if prev is None else float(np.abs(blocks - prev).mean())
+        if prev is None or diff > CUT or length >= MAX_SHOT:
             # A shot of one frame is a flash or a cut mid-dissolve.
             if best and length >= 2:
-                yield best
-            best, length = None, 0
+                yield (*best, moved / (length - 1), length)
+            best, length, moved = None, 0, 0.0
+        else:
+            moved += diff
         prev = blocks
         length += 1
         if best is None or sharp > best[2]:
             best = (t, rgb, sharp, luma)
     if best and length >= 2:
-        yield best
+        yield (*best, moved / (length - 1), length)
 
 
 class Scorer:
@@ -224,7 +255,9 @@ def index_dir(path):
 
 def stamp(path):
     st = path.stat()
-    return [st.st_size, int(st.st_mtime)]
+    # The last item versions the index: bump it to redo every file (2: frame
+    # times that match what render() shows).
+    return [st.st_size, int(st.st_mtime), 2]
 
 
 def is_indexed(path):
@@ -241,9 +274,12 @@ def index_file(cfg, path, source):
     duration, w, h, transfer = probe(path)
     crop = detect_crop(path, duration, w, h)
     frames = []
-    for i, (t, rgb, sharp, luma) in enumerate(shots(cropped(decode(path, w, h, transfer, cfg["vaapi"]), crop, w, h))):
+    for i, (t, rgb, sharp, luma, motion, length) in enumerate(
+            shots(cropped(decode(path, w, h, transfer, cfg["vaapi"]), crop, w, h))):
         Image.fromarray(rgb).save(d / "thumbs" / f"{i}.jpg", quality=90)
-        frames.append({"t": round(t, 2), "sharp": round(sharp, 1), "luma": round(luma, 1)})
+        # shot: seconds, though a long take is split every MAX_SHOT frames.
+        frames.append({"t": round(t, 2), "sharp": round(sharp, 1), "luma": round(luma, 1), "hue": hue(rgb),
+                       "motion": round(motion, 2), "shot": length / FPS})
     emb, aes = scorer(cfg).images([d / "thumbs" / f"{i}.jpg" for i in range(len(frames))])
     np.save(d / "emb.npy", emb.astype(np.float16))
     for f, a in zip(frames, aes):
@@ -287,9 +323,12 @@ def softmax(x):
     return e / e.sum(1, keepdims=True)
 
 
-def rank(emb, aes, luma, good, bad, bans, kind, cfg):
-    """Scores (-inf = never) and the indices of the pool, best first."""
-    score = aes.astype(np.float64)
+def rank(emb, aes, luma, motion, good, bad, bans, kind, cfg):
+    """Scores (-inf = never) and the indices of the pool, best first: the
+    kind's `pool` best, and past those any within `within` of the best."""
+    # Stiller shots first: a shot moving nearly as much as a cut loses all of
+    # still_weight.
+    score = aes.astype(np.float64) - kind["still_weight"] * np.clip(motion / CUT, 0, 1)
     if len(good):
         # CLIP's own logit scale; "good" is the probability mass on the good
         # descriptions when every description competes for the frame.
@@ -301,9 +340,10 @@ def rank(emb, aes, luma, good, bad, bans, kind, cfg):
         start = cfg["ban_from"]
         score -= cfg["ban_weight"] * np.clip((sim - start) / (1 - start), 0, 1)
         score[sim > 0.98] = -np.inf
+    floor = score.max() - kind["within"] if "within" in kind else np.inf
     taken = []
     for i in np.argsort(-score, kind="stable"):
-        if len(taken) == kind["pool"] or not np.isfinite(score[i]):
+        if not np.isfinite(score[i]) or (len(taken) >= kind["pool"] and score[i] < floor):
             break
         # Near-duplicates: the same shot twice, an intro in every episode.
         if taken and (emb[taken] @ emb[i]).max() > cfg["distinct"]:
@@ -312,15 +352,20 @@ def rank(emb, aes, luma, good, bad, bans, kind, cfg):
     return score, taken
 
 
-def load_bans():
+def load(name, default):
     try:
-        return json.loads((STATE / "bans.json").read_text())
+        return json.loads((STATE / name).read_text())
     except (OSError, ValueError):
-        return []
+        return default
 
 
-def pool(cfg, source, bans):
-    """The show's best frames: dicts with path, t, crop, size, score, aes, emb, thumb."""
+def load_bans():
+    return load("bans.json", [])
+
+
+def pool(cfg, source, bans, within=None):
+    """The show's best frames: dicts with path, t, crop, size, score, aes, emb,
+    thumb. With `within`, also every later one that close to the best."""
     rows, embs = [], []
     banned = {(b["path"], b["t"]) for b in bans}
     for meta_path in sorted((STATE / "index").glob("*/meta.json")):
@@ -332,15 +377,19 @@ def pool(cfg, source, bans):
             if (meta["path"], f["t"]) in banned:
                 continue
             rows.append({"path": meta["path"], "t": f["t"], "crop": meta["crop"], "size": meta["size"],
-                         "aes": f["aes"], "luma": f["luma"], "thumb": str(meta_path.parent / "thumbs" / f"{i}.jpg")})
+                         # Frames indexed before these existed: no hue, no penalty.
+                         "aes": f["aes"], "luma": f["luma"], "hue": f.get("hue"), "motion": f.get("motion", 0.0),
+                         "thumb": str(meta_path.parent / "thumbs" / f"{i}.jpg")})
             embs.append(emb[i])
     if not rows:
         return []
     emb = np.stack(embs)
     kind = cfg["kinds"][source["kind"]]
+    if within is not None:
+        kind = {**kind, "within": within}
     ban_emb = np.array([b["emb"] for b in bans if b.get("emb")], np.float32).reshape(-1, 768)
     score, taken = rank(emb, np.array([r["aes"] for r in rows]), np.array([r["luma"] for r in rows]),
-                        text_emb(cfg, kind["good"]), text_emb(cfg, kind["bad"]), ban_emb, kind, cfg)
+                        np.array([r["motion"] for r in rows]), text_emb(cfg, kind["good"]), text_emb(cfg, kind["bad"]), ban_emb, kind, cfg)
     return [{**rows[i], "score": float(score[i]), "emb": emb[i]} for i in taken]
 
 
@@ -367,6 +416,12 @@ def render(cfg, kind, pick):
     STATE.mkdir(parents=True, exist_ok=True)
     # A new name each roll: Noctalia may still be reading the old file.
     out = STATE / f"{time.time_ns()}.jpg"
+    vf = f"gpu=api=vulkan:w={RENDER[0]}:h={RENDER[1]}"
+    if pick["crop"]:
+        w, h, x, y = pick["crop"]
+        # A filter ahead of the scaler: --video-crop would apply to gpu's 4K
+        # output, in source pixels, and cut out its top-left corner.
+        vf = f"crop=w={w}:h={h}:x={x}:y={y},{vf}"
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         cmd = ["mpv", "--no-config", "--msg-level=all=error", "--profile=high-quality", "--hwdec=no",
                "--audio=no", "--sub=no", f"--start={pick['t']}", "--frames=1",
@@ -374,13 +429,10 @@ def render(cfg, kind, pick):
                "--panscan=1",
                # Offscreen on the GPU: a still has no frame budget, so the heavy
                # shader variants that drop frames in playback are fine here.
-               f"--vf=gpu=api=vulkan:w={RENDER[0]}:h={RENDER[1]}",
+               f"--vf={vf}",
                "--vo=image", "--vo-image-format=jpg", "--vo-image-jpeg-quality=95", f"--vo-image-outdir={tmp}"]
         if kind["shaders"]:
             cmd.append("--glsl-shaders=" + ":".join(kind["shaders"]))
-        if pick["crop"]:
-            w, h, x, y = pick["crop"]
-            cmd.append(f"--video-crop={w}x{h}+{x}+{y}")
         try:
             r = run([*cmd, pick["path"]], timeout=180)
             print(r.stderr, end="", file=sys.stderr)
@@ -400,16 +452,28 @@ def set_wallpaper(path):
         time.sleep(1)
     subprocess.run(["noctalia", "msg", "wallpaper-set", str(path)], check=True)
     for old in STATE.glob("*.jpg"):
-        if old != path:
+        if old not in (path, NEXT):
             old.unlink()
 
 
-def roll(cfg):
-    bans = load_bans()
-    try:
-        recent = json.loads((STATE / "recent.json").read_text())
-    except (OSError, ValueError):
-        recent = []
+def entry(pick):
+    """What current.json (and so a ban) and next.json keep of a pick."""
+    emb = pick["emb"]
+    return {"path": pick["path"], "t": pick["t"], "score": pick.get("score"),
+            "emb": None if emb is None else np.asarray(emb).round(4).tolist()}
+
+
+def show(cur, out):
+    set_wallpaper(out)
+    print(f"{cur['path']} at {cur['t']}s" + (f", score {cur['score']:.2f}" if cur.get("score") is not None else ""))
+    (STATE / "current.json").write_text(json.dumps(cur))
+    recent = load("recent.json", [])
+    (STATE / "recent.json").write_text(json.dumps(([[cur["path"], cur["t"]]] + recent)[:30]))
+
+
+def choose(cfg):
+    """A rendered frame as (current.json entry, jpg), or (None, None)."""
+    bans, recent = load_bans(), load("recent.json", [])
     sources = cfg["sources"][:]
     # The show first, each equally likely: the ranking only decides which of
     # a show's frames come up, never how often the show does.
@@ -421,26 +485,88 @@ def roll(cfg):
         if not pick:
             continue
         out = render(cfg, cfg["kinds"][source["kind"]], pick)
-        if not out:
-            continue
-        set_wallpaper(out)
-        print(f"{pick['path']} at {pick['t']}s" + (f", score {pick['score']:.2f}" if "score" in pick else ""))
-        emb = pick["emb"]
-        current = {"path": pick["path"], "t": pick["t"], "emb": None if emb is None else emb.round(4).tolist()}
-        (STATE / "current.json").write_text(json.dumps(current))
-        (STATE / "recent.json").write_text(json.dumps(([[pick["path"], pick["t"]]] + recent)[:30]))
-        return
-    sys.exit("tv-wallpaper: no frame")
+        if out:
+            return entry(pick), out
+    return None, None
+
+
+def roll(cfg):
+    cur = load(NEXT_META.name, None)
+    if cur and NEXT.exists():
+        out = STATE / f"{time.time_ns()}.jpg"
+        NEXT.rename(out)
+        NEXT_META.unlink()
+    else:
+        cur, out = choose(cfg)
+        if not cur:
+            sys.exit("tv-wallpaper: no frame")
+    show(cur, out)
+    # Render the next one now, while nobody waits for it.
+    cur, out = choose(cfg)
+    if cur:
+        out.rename(NEXT)
+        NEXT_META.write_text(json.dumps(cur))
 
 
 def nope(cfg):
-    try:
-        current = json.loads((STATE / "current.json").read_text())
-    except (OSError, ValueError):
-        current = None
+    current = load("current.json", None)
     if current:
         (STATE / "bans.json").write_text(json.dumps(load_bans() + [current]))
+    # The waiting frame was chosen before this ban and may be a look-alike.
+    NEXT_META.unlink(missing_ok=True)
     roll(cfg)
+
+
+def where(pick):
+    """'S01E03 12:34' (no episode for a film)."""
+    episode = re.search(r"S\d+E\d+", pick["path"])
+    t = int(pick["t"])
+    return f"{episode[0] + ' ' if episode else ''}{t // 60}:{t % 60:02}"
+
+
+def chain(emb):
+    """Each frame's place in a walk from the first frame to its most similar
+    unvisited one, and on, so look-alikes sit together."""
+    sim = emb @ emb.T
+    left = np.ones(len(emb), bool)
+    path = []
+    for i in range(len(emb)):
+        nxt = 0 if i == 0 else int(np.argmax(np.where(left, sim[path[-1]], -np.inf)))
+        path.append(nxt)
+        left[nxt] = False
+    return np.argsort(path).tolist()
+
+
+def listing(cfg):
+    bans = load_bans()
+    shows = []
+    for source in cfg["sources"]:
+        # The same greedy ranking as a roll's, so the first `pool` are its pool.
+        n = cfg["kinds"][source["kind"]]["pool"]
+        cands = pool(cfg, source, bans, cfg["browse_within"])
+        near = chain(np.stack([c["emb"] for c in cands])) if cands else []
+        frames = [{"thumb": c["thumb"], "score": round(c["score"], 2), "where": where(c), "roll": k < n,
+                   "hue": c["hue"], "near": near[k]}
+                  for k, c in enumerate(cands)]
+        if frames:
+            shows.append({"name": show_name(source), "frames": frames})
+    print(json.dumps(shows))
+
+
+def set_thumb(cfg, thumb):
+    d = thumb.parent.parent
+    # The HUD passes a path from `list`; refuse anything outside the index.
+    if d.parent != STATE / "index" or thumb.parent.name != "thumbs":
+        sys.exit(f"tv-wallpaper: not an indexed thumbnail: {thumb}")
+    meta = json.loads((d / "meta.json").read_text())
+    i = int(thumb.stem)
+    source = next(s for s in cfg["sources"] if s["path"] == meta["source"])
+    pick = {"path": meta["path"], "t": meta["frames"][i]["t"], "crop": meta["crop"], "size": meta["size"],
+            "emb": np.load(d / "emb.npy")[i].astype(np.float32)}
+    out = render(cfg, cfg["kinds"][source["kind"]], pick)
+    if not out:
+        sys.exit("tv-wallpaper: render failed")
+    show(entry(pick), out)
 
 
 def sheet(cfg, out):
@@ -458,8 +584,7 @@ def sheet(cfg, out):
         for k, c in enumerate(cands):
             x, y = k % cols * tw, k // cols * th
             img.paste(ImageOps.fit(Image.open(c["thumb"]).convert("RGB"), (tw, th)), (x, y))
-            episode = re.search(r"S\d+E\d+", c["path"])
-            label = f"{k + 1}  {c['score']:.2f} (aes {c['aes']:.2f})  {episode[0] if episode else ''} {c['t']:.0f}s"
+            label = f"{k + 1}  {c['score']:.2f} (aes {c['aes']:.2f}, motion {c['motion']:.1f})  {where(c)}"
             draw.text((x + 6, y + 4), label, font=font, fill="white", stroke_width=2, stroke_fill="black")
         dest = out / f"{show_name(source)}.jpg"
         img.save(dest, quality=85)
@@ -471,30 +596,43 @@ def selftest():
     assert crop_union([(1920, 800, 0, 140), (1920, 810, 0, 136)], 1920, 1080) == (1920, 810, 0, 136)
     assert crop_union([(1920, 1080, 0, 0)], 1920, 1080) is None
     assert crop_union([(200, 100, 800, 500)], 1920, 1080) is None
+    assert where({"path": "/tv/Andor - S01E03 - Reckoning.mkv", "t": 754.5}) == "S01E03 12:34"
+    assert where({"path": "/movies/Rogue One.mkv", "t": 65.0}) == "1:05"
+    def solid(*c): return np.full((4, 4, 3), c, np.uint8)
+    assert [hue(solid(*c)) for c in [(255, 0, 0), (0, 255, 0), (0, 0, 255), (40, 90, 110)]] == [0, 120, 240, 196]
+    assert hue(solid(128, 128, 128)) is None and hue(solid(130, 126, 126)) is None
+    # Frame 2 looks like frame 0, so it comes second: places [0, 2, 1].
+    assert chain(np.array([[1, 0], [0, 1], [0.9, 0.44]], np.float32)) == [0, 2, 1]
 
     rng = np.random.default_rng(0)
     a = rng.integers(0, 255, (64, 112, 3), dtype=np.uint8)
     b = rng.integers(150, 255, (64, 112, 3), dtype=np.uint8)  # a brighter shot
     blur = (a // 2 + 64).astype(np.uint8)  # a with half the contrast
     frames = [(0.0, blur), (0.5, a), (1.0, blur), (1.5, b), (2.0, b), (2.5, a)]
-    got = [(t, sharp > 0) for t, _, sharp, _ in shots(frames)]
-    # Shot one (a, blur) keeps the sharp frame; shot two (b, b); the lone last
-    # frame is a flash and dropped.
-    assert [t for t, _ in got] == [0.5, 1.5], got
+    got = [(t, motion, length) for t, _, _, _, motion, length in shots(frames)]
+    # Shot one (a, blur) keeps the sharp frame and moves; shot two (b, b) is
+    # still; the lone last frame is a flash and dropped.
+    assert [(t, motion > 0, length) for t, motion, length in got] == [(0.5, True, 3), (1.5, False, 2)], got
 
     emb = np.eye(4, dtype=np.float32)
     emb[1] = emb[0]  # a duplicate of frame 0
-    kind = {"pool": 3, "prompt_weight": 0.0}
+    kind = {"pool": 3, "prompt_weight": 0.0, "still_weight": 2.0}
     cfg = {"min_luma": 40, "ban_from": 0.8, "ban_weight": 3.0, "distinct": 0.9}
-    aes, luma = np.array([5.0, 4.9, 4.0, 3.0]), np.array([100, 100, 100, 10])
+    aes, luma, still = np.array([5.0, 4.9, 4.0, 3.0]), np.array([100, 100, 100, 10]), np.zeros(4)
     none = np.zeros((0, 4), np.float32)
-    _, taken = rank(emb, aes, luma, none, none, none, kind, cfg)
+    _, taken = rank(emb, aes, luma, still, none, none, none, kind, cfg)
     assert taken == [0, 2], taken  # duplicate skipped, dark frame never
-    score, taken = rank(emb, aes, luma, none, none, emb[2:3], kind, cfg)
+    one = {**kind, "pool": 1}
+    assert rank(emb, aes, luma, still, none, none, none, {**one, "within": 1.5}, cfg)[1] == [0, 2]
+    assert rank(emb, aes, luma, still, none, none, none, {**one, "within": 0.5}, cfg)[1] == [0]
+    score, taken = rank(emb, aes, luma, still, none, none, emb[2:3], kind, cfg)
     assert taken == [0] and score[2] == -np.inf, (taken, score)
     look = np.array([[0.0, 0.0, 0.9, np.sqrt(1 - 0.81)]], np.float32)
-    score, _ = rank(emb, aes, luma, none, none, look, kind, cfg)
+    score, _ = rank(emb, aes, luma, still, none, none, look, kind, cfg)
     assert abs(score[2] - (4.0 - 3.0 * 0.5)) < 1e-5, score  # sim 0.9: half the penalty
+    # Frame 0 moves like a cut: 5.0 - 2.0 drops below its still duplicate and frame 2.
+    score, taken = rank(emb, aes, luma, np.array([CUT, 0, 0, 0]), none, none, none, kind, cfg)
+    assert taken == [1, 2] and score[0] == 3.0, (taken, score)
     print("ok")
 
 
@@ -502,8 +640,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", type=Path, help="settings json (later ones win, for trying edits)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("index", "roll", "nope", "selftest"):
+    for name in ("index", "roll", "nope", "list", "selftest"):
         sub.add_parser(name)
+    sub.add_parser("set").add_argument("thumb", type=Path)
     sub.add_parser("sheet").add_argument("out", type=Path, nargs="?", default=STATE / "sheets")
     args = ap.parse_args()
     if args.cmd == "selftest":
@@ -511,7 +650,9 @@ def main():
     cfg = json.loads(args.config.read_text())
     if args.cmd == "sheet":
         return sheet(cfg, args.out)
-    {"index": index, "roll": roll, "nope": nope}[args.cmd](cfg)
+    if args.cmd == "set":
+        return set_thumb(cfg, args.thumb)
+    {"index": index, "roll": roll, "nope": nope, "list": listing}[args.cmd](cfg)
 
 
 if __name__ == "__main__":

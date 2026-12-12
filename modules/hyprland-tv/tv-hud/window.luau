@@ -6,8 +6,9 @@ local parts = require("./parts.luau")
 local HINTS = {
 	{ { "A" }, "Open" },
 	{ { "B" }, "Back" },
-	{ { "Y" }, "Actions" },
+	{ { "LT" }, "Actions" },
 	{ { "LB", "RB" }, "Switch" },
+	{ { "Y" }, "Menu" },
 }
 
 local function show(payload)
