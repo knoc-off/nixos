@@ -31,6 +31,16 @@
           --replace-fail @logger@ ${lib.getExe' pkgs.util-linux "logger"}
       '';
 
+      mpvBackground = pkgs.runCommand "mpv-background" { scriptName = "background.lua"; } ''
+        mkdir -p $out/share/mpv/scripts
+        substitute ${./mpv-background.lua} $out/share/mpv/scripts/background.lua \
+          --replace-fail @hyprctl@ ${lib.getExe' hyprland "hyprctl"}
+      '';
+
+      mpvBack = pkgs.runCommand "mpv-back" { scriptName = "back.lua"; } ''
+        install -Dm644 ${./mpv-back.lua} $out/share/mpv/scripts/back.lua
+      '';
+
       # Hyprland 0.56-0.57 only puts a fullscreen surface's own HDR10 metadata
       # (mastering luminance, MaxCLL/FALL) into the HDMI infoframe when the
       # surface is direct-scanned-out; mpv is composited, so the projector got
@@ -89,6 +99,8 @@
       imports = [
         inputs.home-manager.nixosModules.home-manager
         ./power.nix
+        ./steam-controller.nix
+        ./wallpaper.nix
       ];
 
       programs.hyprland.package = lib.mkForce hyprland;
@@ -241,11 +253,19 @@
               osd.position = "bottom_center";
             };
 
+            # Replaces mpv's built-in menu with one for the remote: what is
+            # used on a TV first, subtitle style as presets, and no window or
+            # developer items. Per file, watch-later keeps size, position,
+            # timing and track choices, not the background style.
+            xdg.configFile."mpv/menu.conf".source = ./mpv-menu.conf;
+
             programs.mpv = {
               enable = true;
               scripts = [
                 pkgs.mpvScripts.mpris
                 mpvRefreshRate
+                mpvBackground
+                mpvBack
               ];
               scriptOpts = {
                 osc = {
@@ -254,13 +274,15 @@
                   vidscale = false;
                   visibility = "auto";
                 };
+                # The menu on Up/LT. Its size is in 720p units (x3 at 4K); the
+                # default 14 is unreadable from the sofa.
+                context_menu.font_size = 26;
               };
 
               config = {
                 "save-position-on-quit" = true;
-                "keep-open" = "always";
+                # No keep-open/idle: a finished mpv has no use on the TV, so it quits.
                 "force-window" = true;
-                "idle" = "yes";
                 # Tiled, Hyprland composited every 4K frame on top of mpv's own
                 # rendering (directScanoutBlockedBy: windowed mode).
                 fullscreen = true;
@@ -375,9 +397,25 @@
               # composites a 4K60 desktop at ~22% busy at 300-400 MHz.
               defaultProfiles = [ "high-quality" ];
 
+              # The Steam Controller (steam-controller.nix) reaches mpv as these:
+              # B = Esc, A = Enter, stick/left pad = arrows, grips = wheel
+              # (left = up), RT = left click. Same meaning as in every other app:
+              # B is back (here: pause, then quit on a second press; mpv-back.lua),
+              # A is OK.
               bindings = {
-                "WHEEL_UP" = "seek 5";
-                "WHEEL_DOWN" = "seek -5";
+                "ESC" = "script-binding back/back";
+                "ENTER" = "cycle pause";
+                "LEFT" = "seek -10";
+                "RIGHT" = "seek 10";
+                # Up/down as on a TV player, instead of +-1 minute seeks: the
+                # menu (mpv-menu.conf; also LT = right click), and where we are.
+                # In the open menu, the arrows, Enter and Esc navigate it.
+                "UP" = "script-binding select/context-menu";
+                "DOWN" = "show-progress";
+                "WHEEL_UP" = "seek -10";
+                "WHEEL_DOWN" = "seek 10";
+                # A double RT would leave fullscreen.
+                "MBTN_LEFT_DBL" = "ignore";
                 "SHIFT+UP" = "add volume 2";
                 "SHIFT+DOWN" = "add volume -2";
                 "q" = "quit-watch-later";

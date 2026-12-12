@@ -1201,11 +1201,11 @@
         "ponytail": "ponytail"
       },
       "locked": {
-        "lastModified": 1796580847,
-        "narHash": "sha256-M0xHKbaaq5qzgND8j5EGi+ycG+W8xsIVpM3DlZAFV6c=",
+        "lastModified": 1797031680,
+        "narHash": "sha256-rZGvez8PTG7O6ZOtZyZMcyLLX17+x7jJ5MHDpDv0cQ4=",
         "ref": "refs/heads/main",
-        "rev": "f44704c6316e6c17e0f8c1ac1b423a594cfb4374",
-        "revCount": 168,
+        "rev": "069151708ce3981bcb78d25bda558ec928e6fe4e",
+        "revCount": 173,
         "type": "git",
         "url": "ssh://git@github.com/knoc-off/private-inputs"
       },

@@ -36,7 +36,10 @@
       };
 
       config = lib.mkIf cfg.enable {
-        home.packages = [ (cfg.package.override { inherit (cfg) proxyUrl work; }) ];
+        home.packages = map (p: p.override { inherit (cfg) proxyUrl work; }) [
+          cfg.package
+          self.packages.${pkgs.stdenv.hostPlatform.system}.cjo
+        ];
 
         # Throwaway cj session in a temp dir named after argv, so the same tag
         # (or no tag) lands in the same dir again.

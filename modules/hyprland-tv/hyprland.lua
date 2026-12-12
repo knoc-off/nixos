@@ -190,11 +190,113 @@ hl.bind(mainMod .. " + l", hl.dsp.focus({ direction = "r" }))
 hl.bind(mainMod .. " + k", hl.dsp.focus({ workspace = "e-1" }))
 hl.bind(mainMod .. " + j", hl.dsp.focus({ workspace = "e+1" }))
 
--- Remote mode: bare F1-F4 (Fn held on the K400) jump straight to the pinned
+-- Remote mode: bare F1-F3 (Fn held on the K400) jump straight to the pinned
 -- workspaces.
-for i = 1, 4 do
+for i = 1, 3 do
 	hl.bind("F" .. i, hl.dsp.focus({ workspace = i }))
 end
+
+-- Steam Controller remote actions. Its keymap (modules/users/tv/
+-- steam-controller.nix) sends these bare F-keys; its firmware has no usable
+-- media keys, so play and volume are F-keys too. submap_universal: the open
+-- overview and the ring menu run in their own submaps, which otherwise swallow
+-- a bind and hand the key to the window.
+hl.bind("F5", hl.dsp.exec_cmd(env.playerctl .. " play-pause"), { locked = true, submap_universal = true }) -- X
+hl.bind(
+	"F6",
+	hl.dsp.exec_cmd(env.wpctl .. " set-volume @DEFAULT_AUDIO_SINK@ 5%-"),
+	{ locked = true, repeating = true, submap_universal = true }
+) -- Back
+hl.bind(
+	"F8",
+	hl.dsp.exec_cmd(env.wpctl .. " set-volume @DEFAULT_AUDIO_SINK@ 5%+ -l 1.0"),
+	{ locked = true, repeating = true, submap_universal = true }
+) -- Start
+hl.bind(
+	"F12",
+	hl.dsp.exec_cmd(env.wpctl .. " set-mute @DEFAULT_AUDIO_SINK@ toggle"),
+	{ locked = true, submap_universal = true }
+) -- stick click
+hl.bind("F7", hl.dsp.exec_cmd(env.tv_remote .. " prev")) -- LB
+hl.bind("F9", hl.dsp.exec_cmd(env.tv_remote .. " next")) -- RB
+
+-- Ring menu (the tv-hud noctalia plugin, modules/hyprland-tv/tv-hud): Y opens
+-- the apps ring, or in the overview the selected window's actions. While it
+-- is open, one of these submaps routes the controller to it; each names the
+-- submap to return to.
+local MENU_BACK = { tvmenu = "reset", ["tvmenu-overview"] = "scrolloverview" }
+local function menu_msg(event, arg)
+	hl.exec_cmd(env.noctalia .. " msg plugin niko/tv-hud:ring focused " .. event .. (arg and " " .. arg or ""))
+end
+local function menu_open(menu, submap)
+	menu_msg("open", menu)
+	hl.dispatch(hl.dsp.submap(submap))
+end
+-- Global: the plugin calls it over `hyprctl eval` after a click on an item.
+-- A no-op outside the ring's submaps, so calling it twice is harmless.
+function tv_menu_leave()
+	local back = MENU_BACK[hl.get_current_submap()]
+	if back then
+		hl.dispatch(hl.dsp.submap(back))
+	end
+end
+for submap in pairs(MENU_BACK) do
+	hl.define_submap(submap, function()
+		-- The back grips scroll (steam-controller.nix): either flips to the
+		-- ring's alt page.
+		for key, event in pairs({
+			up = "up",
+			down = "down",
+			left = "left",
+			right = "right",
+			F7 = "prev",
+			F9 = "next",
+			mouse_up = "page",
+			mouse_down = "page",
+		}) do
+			hl.bind(key, function()
+				menu_msg(event)
+			end)
+		end
+		hl.bind("return", function() -- A
+			menu_msg("select")
+			tv_menu_leave()
+		end)
+		for _, key in ipairs({ "escape", "F4" }) do -- B, Y
+			hl.bind(key, function()
+				menu_msg("close")
+				tv_menu_leave()
+			end)
+		end
+	end)
+end
+hl.bind("F4", function() -- Y
+	menu_open("apps", "tvmenu")
+end)
+
+-- The overview's own submap is defined by scroll-overview (plugins.lua); these
+-- add to it. hl.plugin.scrolloverview only exists on the reload after the
+-- plugin has loaded, as there.
+if hl.plugin.scrolloverview then
+	local so = hl.plugin.scrolloverview
+	hl.define_submap("scrolloverview", function()
+		hl.bind("F7", so.navigate("left")) -- LB
+		hl.bind("F9", so.navigate("right")) -- RB
+		hl.bind("F4", function() -- Y
+			menu_open("window", "tvmenu-overview")
+		end)
+	end)
+end
+
+hl.bind("F10", function() -- Steam
+	-- An open ring goes first: the overview would remember its submap and
+	-- return to it on close, without the ring.
+	if MENU_BACK[hl.get_current_submap()] then
+		menu_msg("close")
+		tv_menu_leave()
+	end
+	hl.plugin.scrolloverview.overview("toggle all")
+end, { submap_universal = true })
 
 -- The K400's top row without Fn. It sends media keysyms and fixed chords, not
 -- F-keys, so these are bound to what the keyboard actually emits:

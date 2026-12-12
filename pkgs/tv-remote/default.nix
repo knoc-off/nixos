@@ -64,6 +64,8 @@ writeShellApplication {
       app NAME    focus NAME if running, else start it (firefox, spotify, jellyfin)
       playing [NAME]  focus the window that is playing audio, else app NAME
       sleep       stop the whole TV stack (the Ins key brings it back)
+      wallpaper   roll a new wallpaper (tv-wallpaper.service)
+      wallpaper nope  ban this one and its look-alikes, then roll
     EOF
     }
 
@@ -127,6 +129,15 @@ writeShellApplication {
         # The same unit the idle timeout and the Ins key end up in. It kills
         # this session, caller included, hence --no-block.
         systemctl start --no-block tv-off.service
+        ;;
+      # A frame takes a few seconds; the unit (modules/users/tv/wallpaper.nix)
+      # also makes a second press during a roll a no-op.
+      wallpaper)
+        case "''${2:-}" in
+          "") systemctl --user start --no-block tv-wallpaper.service ;;
+          nope) systemctl --user start --no-block tv-wallpaper-nope.service ;;
+          *) echo "tv-remote: unknown wallpaper command $2" >&2; exit 1 ;;
+        esac
         ;;
       -h | --help | "") usage ;;
       *) echo "tv-remote: unknown command $1" >&2; usage >&2; exit 1 ;;

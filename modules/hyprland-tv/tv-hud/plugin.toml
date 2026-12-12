@@ -1,0 +1,45 @@
+id = "niko/tv-hud"
+name = "TV HUD"
+version = "1.0.0"
+plugin_api = 52
+description = "Steam Controller remote UI for the TV: clock, now playing and the selected window's controls while scroll-overview is open, plus a ring menu"
+
+# Vibecoded (AI-written, reviewed only by testing it on the TV).
+# Like ws-peek: always-mapped layers that are 1x1 and empty while hidden. clock,
+# playing and window are driven by tv-hud-daemon (modules/hyprland-tv), the
+# ring by Hyprland binds (hyprland-tv/hyprland.lua). click_through: the open
+# overview takes clicks on the windows under them.
+[[layer]]
+id = "clock"
+entry = "clock.luau"
+layer = "overlay"
+anchors = ["top"]
+margins = { top = 32 }
+click_through = true
+visible = true
+
+[[layer]]
+id = "playing"
+entry = "playing.luau"
+layer = "overlay"
+anchors = ["top", "right"]
+margins = { top = 32, right = 32 }
+click_through = true
+visible = true
+
+[[layer]]
+id = "window"
+entry = "window.luau"
+layer = "overlay"
+anchors = ["bottom"]
+margins = { bottom = 32 }
+click_through = true
+visible = true
+
+# Centered (no anchors). Not click-through: its items take clicks from the
+# right pad's pointer.
+[[layer]]
+id = "ring"
+entry = "ring.luau"
+layer = "overlay"
+visible = true

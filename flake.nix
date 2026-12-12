@@ -141,6 +141,18 @@
               ;
             inherit (libExtra) theme color-lib rustAnalyzerSettings;
           };
+          # The same jail running opencode.
+          cjo = inputs.private.lib.mkCjo pkgs {
+            inherit (self.packages.${system})
+              neovim
+              lspmux
+              lspmux-session
+              jegrep
+              browser-exec
+              git-wt
+              ;
+            inherit (libExtra) theme color-lib rustAnalyzerSettings;
+          };
           # Unjailed opencode for the wsl host, with cj's config.
           opencode-remote = inputs.private.lib.mkOpencodeRemote pkgs self.packages.${system}.cj;
         };

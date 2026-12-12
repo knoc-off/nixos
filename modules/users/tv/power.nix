@@ -40,6 +40,15 @@ let
         systemctl start greetd.service
       }
 
+      # On with the projector, as the Ins key does; never off.
+      wake() {
+        if ! systemctl -q is-active greetd.service; then
+          # Session first: the wake can take a few seconds of retries.
+          on
+          tv-projector on || true
+        fi
+      }
+
       off() {
         # The external mpv tells jellyfin-desktop where it stopped only when
         # it quits (jellyfin-desktop.patch), so it has to go before the
@@ -61,20 +70,23 @@ let
           echo 4 >"$blank" 2>/dev/null || true
         done
         tv-projector off || true
+        # The remote too (steam-controller-keymap); turning it on again wakes
+        # the stack (tv-stack wake).
+        systemctl kill --signal=SIGUSR1 --kill-whom=main steam-controller-keymap.service || true
       }
 
       case "''${1:-}" in
         off) off ;;
         toggle)
-          # Only the key wakes the projector: a hotplug event must not.
+          # Only the key and the controller wake the projector: a hotplug
+          # event must not.
           if systemctl -q is-active greetd.service; then
             off
           else
-            # Session first: the wake can take a few seconds of retries.
-            on
-            tv-projector on || true
+            wake
           fi
           ;;
+        wake) wake ;;
         hotplug)
           if connected; then
             on
@@ -85,7 +97,7 @@ let
           fi
           ;;
         *)
-          echo "usage: tv-stack off|toggle|hotplug" >&2
+          echo "usage: tv-stack off|toggle|wake|hotplug" >&2
           exit 1
           ;;
       esac
@@ -142,6 +154,8 @@ in
       {
         off = "Stop the whole TV stack";
         toggle = "Toggle the TV stack";
+        # Started by steam-controller-keymap when a controller connects.
+        wake = "Start the TV stack and the projector";
         hotplug = "Follow the projector's hotplug state";
       };
 
