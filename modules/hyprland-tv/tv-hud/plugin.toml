@@ -18,13 +18,13 @@ margins = { top = 32 }
 click_through = true
 visible = true
 
+# Not click-through: its buttons take the pointer's clicks.
 [[layer]]
 id = "playing"
 entry = "playing.luau"
 layer = "overlay"
 anchors = ["top", "right"]
 margins = { top = 32, right = 32 }
-click_through = true
 visible = true
 
 [[layer]]
@@ -36,8 +36,9 @@ margins = { bottom = 32 }
 click_through = true
 visible = true
 
-# Centered (no anchors). Not click-through: its items take clicks from the
-# right pad's pointer.
+# Centered (no anchors) while closed; ring.luau stretches it over the whole
+# screen while open (noctalia.layer.configure). Not click-through: its items
+# take clicks from the right pad's pointer.
 [[layer]]
 id = "ring"
 entry = "ring.luau"

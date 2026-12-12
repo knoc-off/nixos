@@ -236,6 +236,10 @@ hl.bind("F9", hl.dsp.exec_cmd(env.tv_remote .. " next")) -- RB
 -- page, in the wallpaper browser it changes the order. While the ring is
 -- open, one of these submaps routes the controller to it; each names the
 -- submap to return to. tvmenu-browser is the ring's wallpaper browser.
+-- The open ring covers and dims the screen (tv-hud/ring.luau). A higher order
+-- is drawn earlier among overlay layers (Renderer.cpp arrangeLayersForMonitor),
+-- so the HUD's clock and player stay above the dim, bright and clickable.
+hl.layer_rule({ match = { namespace = "noctalia-plugin:niko/tv-hud:ring" }, order = 1 })
 local MENU_BACK = { tvmenu = "reset", ["tvmenu-overview"] = "scrolloverview", ["tvmenu-browser"] = "reset" }
 local function menu_msg(event, arg)
 	hl.exec_cmd(env.noctalia .. " msg plugin niko/tv-hud:ring focused " .. event .. (arg and " " .. arg or ""))

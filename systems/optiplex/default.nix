@@ -24,6 +24,7 @@ in
     ./services/sieve.nix
     ./services/usenet.nix
     ./services/power-log.nix
+    ./services/opencode.nix
 
     self.nixosModules.sops
     {
@@ -470,11 +471,16 @@ in
               pkgs.libnotify
               pkgs.gnugrep
             ];
+            # `tv-dialog status` prints on or off, for the TV's ring menu.
             text = ''
               if pw-metadata 0 default.configured.audio.sink | grep -q '"${dialogSink}"'; then
                 target=${hdmiSink} state=off
               else
                 target=${dialogSink} state=on
+              fi
+              if [ "''${1:-}" = status ]; then
+                [ "$state" = off ] && echo on || echo off
+                exit 0
               fi
               pw-metadata 0 default.configured.audio.sink "{\"name\":\"$target\"}" Spa:String:JSON >/dev/null
               notify-send -t 2000 "Dialogue boost $state" || true

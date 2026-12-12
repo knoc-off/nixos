@@ -55,6 +55,8 @@
         substituteInPlace $out/ring.luau $out/browser.luau \
           --replace-fail @tv_remote@ ${lib.getExe self.packages.${system}.tv-remote} \
           --replace-fail @hyprctl@ ${hyprctl}
+        substituteInPlace $out/playing.luau \
+          --replace-fail @tv_remote@ ${lib.getExe self.packages.${system}.tv-remote}
         substituteInPlace $out/clock.luau \
           --replace-fail @wpctl@ ${pkgs.wireplumber}/bin/wpctl
       '';

@@ -65,7 +65,8 @@ writeShellApplication {
       launcher    toggle the noctalia launcher
       app NAME    focus NAME if running, else start it (firefox, spotify, jellyfin, moonlight)
       playing [NAME]  focus the window that is playing audio, else app NAME
-      media play|next|prev  play/pause, next or previous track of the current player
+      media play|next|prev [PLAYER]  play/pause, next or previous track (default: the current player)
+      dialog [status]  toggle dialogue boost, or print on/off
       sleep       stop the whole TV stack (the Ins key brings it back)
       slideshow [auto]  wallpapers until a key; auto (the idle timeout) not over a video or menu
       wallpaper   roll a new wallpaper (tv-wallpaper.service)
@@ -103,16 +104,20 @@ writeShellApplication {
         done
         if [ -n "''${2:-}" ]; then exec "$0" app "$2"; fi
         ;;
-      # playerctld (modules/users/tv) makes the most recently active player
-      # the current one.
+      # Without PLAYER, playerctld (modules/users/tv) picks the most recently
+      # active one. The TV HUD passes the player it shows.
       media)
+        player=()
+        if [ -n "''${3:-}" ]; then player=(--player "$3"); fi
         case "''${2:-}" in
-          play) playerctl play-pause ;;
-          next) playerctl next ;;
-          prev) playerctl previous ;;
+          play) playerctl "''${player[@]}" play-pause ;;
+          next) playerctl "''${player[@]}" next ;;
+          prev) playerctl "''${player[@]}" previous ;;
           *) echo "tv-remote: unknown media command ''${2:-}" >&2; exit 1 ;;
         esac
         ;;
+      # tv-dialog from $PATH: it is part of the optiplex system config.
+      dialog) exec tv-dialog "''${@:2}" ;;
       app)
         case "''${2:-}" in
           firefox)
