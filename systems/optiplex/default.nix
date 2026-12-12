@@ -24,6 +24,7 @@ in
     ./services/sieve.nix
     ./services/usenet.nix
     ./services/power-log.nix
+    ./services/security-cam.nix
     ./services/opencode.nix
 
     self.nixosModules.sops
